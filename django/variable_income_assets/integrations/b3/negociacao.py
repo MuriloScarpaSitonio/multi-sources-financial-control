@@ -8,6 +8,7 @@ from .schemas import B3FixedIncomeAction, B3StockNegotiation, B3StockPosition
 
 ACOES_SHEET = "Acoes"
 FII_SHEET = "Fundo de Investimento"
+ETF_SHEET = "ETF"
 NEGOCIACAO_SHEET = "Negociação"
 NEGOCIACAO_GLOB_PATTERN = "negociacao-*.xlsx"
 
@@ -126,11 +127,13 @@ def _build_header_index(header_row: tuple, *, required: tuple[str, ...]) -> dict
 
 
 def _parse_positions_sheet(
-    path: WorkbookSource, *, sheet_name: str, asset_type: str
+    path: WorkbookSource, *, sheet_name: str, asset_type: str, required_tipo: str | None = None
 ) -> list[B3StockPosition]:
     workbook = open_workbook(path)
     try:
         if sheet_name not in workbook.sheetnames:
+            if sheet_name == ETF_SHEET:
+                return []
             raise B3ParserError(f"sheet {sheet_name!r} not found")
 
         sheet = workbook[sheet_name]
@@ -147,6 +150,10 @@ def _parse_positions_sheet(
             if _is_blank(produto):
                 continue
 
+            tipo = _to_optional_str(row[h["Tipo"]])
+            if required_tipo is not None and tipo != required_tipo:
+                continue
+
             positions.append(
                 B3StockPosition(
                     type=asset_type,
@@ -158,7 +165,7 @@ def _parse_positions_sheet(
                     description=_to_required_str(
                         produto, column="Produto", row_index=row_index
                     ),
-                    tipo=_to_optional_str(row[h["Tipo"]]),
+                    tipo=tipo,
                     quantity=_to_required_decimal(
                         row[h["Quantidade"]], column="Quantidade", row_index=row_index
                     ),
@@ -177,6 +184,14 @@ def parse_stock_positions(path: WorkbookSource, *, asset_type: str) -> list[B3St
 
 def parse_fii_positions(path: WorkbookSource, *, asset_type: str) -> list[B3StockPosition]:
     return _parse_positions_sheet(path, sheet_name=FII_SHEET, asset_type=asset_type)
+
+
+def parse_international_etf_positions(
+    path: WorkbookSource, *, asset_type: str
+) -> list[B3StockPosition]:
+    return _parse_positions_sheet(
+        path, sheet_name=ETF_SHEET, asset_type=asset_type, required_tipo="Internacional"
+    )
 
 
 def parse_negotiations(path: WorkbookSource) -> list[B3StockNegotiation]:

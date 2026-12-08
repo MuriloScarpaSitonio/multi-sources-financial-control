@@ -31,6 +31,7 @@ from ._workbook import WorkbookSource
 from .movimentacao import parse_interest_payments, parse_movements
 from .negociacao import (
     parse_fii_positions,
+    parse_international_etf_positions,
     parse_negotiations,
     parse_stock_positions,
     resolve_negociacao_path,
@@ -841,6 +842,10 @@ def _negociacao_actions(
             position_by_code[position.code] = position
         for position in parse_fii_positions(posicao_path_resolved, asset_type=AssetTypes.fii):
             position_by_code[position.code] = position
+        for position in parse_international_etf_positions(
+            posicao_path_resolved, asset_type=AssetTypes.equity_global
+        ):
+            position_by_code.setdefault(position.code, position)
 
     # Bulk-load the existing assets (by code) and their transactions (for dedup)
     # up front instead of one query per code.

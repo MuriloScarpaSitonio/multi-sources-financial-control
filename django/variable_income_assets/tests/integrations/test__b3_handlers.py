@@ -109,6 +109,8 @@ FII_HEADER = [
     "Valor Atualizado",
 ]
 
+ETF_HEADER = [column for column in FII_HEADER if column != "Administrador"]
+
 NEGOCIACAO_HEADER = [
     "Data do Negócio",
     "Tipo de Movimentação",
@@ -227,6 +229,7 @@ def _build_posicao(
     td_rows: list[list] | None = None,
     acoes_rows: list[list] | None = None,
     fii_rows: list[list] | None = None,
+    etf_rows: list[list] | None = None,
 ) -> str:
     path = tmp_path / POSICAO_FILENAME
     wb = Workbook()
@@ -247,6 +250,11 @@ def _build_posicao(
     fii_sheet.append(FII_HEADER)
     for row in fii_rows or []:
         fii_sheet.append(row)
+    if etf_rows is not None:
+        etf_sheet = wb.create_sheet("ETF")
+        etf_sheet.append(ETF_HEADER)
+        for row in etf_rows:
+            etf_sheet.append(row)
     wb.save(path)
     return str(path)
 
@@ -849,6 +857,43 @@ def test_negociacao_creates_asset_when_missing_with_posicao(tmp_path, user, sync
     asset = Asset.objects.get(user=user, code="BBAS3")
     assert asset.type == AssetTypes.stock
     assert Transaction.objects.filter(asset=asset).count() == 1
+
+
+def test_negociacao_creates_global_equity_from_international_etf_position(tmp_path, user):
+    etf_row = [
+        "TEST11 - Fundo de Índice Global",
+        "INTER DTVM",
+        "123456",
+        "TEST11",
+        "-",
+        "-",
+        "Internacional",
+        100,
+        100,
+        "-",
+        "-",
+        23.50,
+        2350,
+    ]
+    posicao_path = _build_posicao(tmp_path, [], etf_rows=[etf_row])
+    negociacao_path = _build_negociacao(tmp_path, [_negotiation_row(code="TEST11")])
+
+    report = import_b3_negociacoes(
+        user_id=user.id,
+        dry_run=False,
+        create_missing_assets=True,
+        negociacao_path=negociacao_path,
+        posicao_path=posicao_path,
+    )
+
+    assert [a["action"] for a in report["actions"]] == ["asset_created", "transaction_created"]
+    asset = Asset.objects.get(user=user, code="TEST11")
+    assert asset.type == AssetTypes.equity_global
+    assert asset.currency == Currencies.real
+    transaction = Transaction.objects.get(asset=asset)
+    assert transaction.action == "BUY"
+    assert transaction.quantity == Decimal("100")
+    assert transaction.price == Decimal("23.39")
 
 
 def test_negociacao_skips_when_missing_and_no_posicao(tmp_path, user):
