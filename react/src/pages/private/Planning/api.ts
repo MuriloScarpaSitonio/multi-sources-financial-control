@@ -71,15 +71,19 @@ export const getFirePlanningPreferences = (
 });
 
 export type DividendsOnlyPlanningPreferences = {
+  simulated_patrimony?: number | null;
   yield_override?: number | null;
   monthly_savings_override?: number | null;
   monthly_expenses_override?: number | null;
+  history_window_years?: number;
 };
 
 export const DEFAULT_DIVIDENDS_ONLY_PREFERENCES = {
+  simulated_patrimony: null,
   yield_override: null,
   monthly_savings_override: null,
   monthly_expenses_override: null,
+  history_window_years: 3,
 } satisfies Required<DividendsOnlyPlanningPreferences>;
 
 export const getDividendsOnlyPlanningPreferences = (
@@ -90,6 +94,7 @@ export const getDividendsOnlyPlanningPreferences = (
 });
 
 export type OneOverNPlanningPreferences = HistoricalPlanningPreferences & {
+  simulated_patrimony?: number | null;
   target_depletion_age?: number;
   extra_accumulation_years?: number;
   monthly_savings_override?: number | null;
@@ -98,6 +103,7 @@ export type OneOverNPlanningPreferences = HistoricalPlanningPreferences & {
 
 export const DEFAULT_ONE_OVER_N_PREFERENCES = {
   ...DEFAULT_HISTORICAL_PREFERENCES,
+  simulated_patrimony: null,
   target_depletion_age: 90,
   extra_accumulation_years: 0,
   monthly_savings_override: null,
@@ -120,6 +126,7 @@ export const getOneOverNPlanningPreferences = (
 };
 
 export type VPWPlanningPreferences = HistoricalPlanningPreferences & {
+  simulated_patrimony?: number | null;
   target_age?: number;
   extra_accumulation_years?: number;
   monthly_savings_override?: number | null;
@@ -128,6 +135,7 @@ export type VPWPlanningPreferences = HistoricalPlanningPreferences & {
 
 export const DEFAULT_VPW_PREFERENCES = {
   ...DEFAULT_HISTORICAL_PREFERENCES,
+  simulated_patrimony: null,
   target_age: 99,
   extra_accumulation_years: 0,
   monthly_savings_override: null,

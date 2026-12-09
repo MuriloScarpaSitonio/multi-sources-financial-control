@@ -60,7 +60,7 @@ vi.mock("../Revenues/hooks/useRevenuesIndicators", () => ({
   }),
 }));
 vi.mock("../Incomes/Indicators/hooks", () => ({
-  useIncomesAvg: () => ({ data: { avg: 0 }, isPending: false }),
+  useDividendMonthlyAverage: () => ({ data: 0, isPending: false }),
 }));
 vi.mock("../Home/ConstantDollarIndicator", () => ({ default: () => null }));
 vi.mock("../Home/DividendsOnlyIndicator", () => ({ default: () => null }));

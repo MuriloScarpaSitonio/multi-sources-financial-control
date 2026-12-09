@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { MemoryRouter } from "react-router-dom";
@@ -6,7 +6,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import DividendsOnlyDetail from "./DividendsOnlyDetail";
 import OneOverNDetail from "./OneOverNDetail";
 
-const state = vi.hoisted(() => ({ mutate: vi.fn() }));
+const state = vi.hoisted(() => ({ mutate: vi.fn(), history: [] as { month: string; credited: number; provisioned: number }[] }));
 vi.mock("../hooks", () => ({
   useSelectedMethod: () => ({ selectedMethod: "fire" }),
   usePlanningPreferences: () => ({
@@ -49,10 +49,10 @@ vi.mock("../../Expenses/hooks", () => ({
   useBankAccountsSummary: () => ({ data: { total: 0 }, isPending: false }),
 }));
 vi.mock("../../Incomes/Indicators/hooks", () => ({
-  useIncomesAvg: () => ({ data: { avg: 4000 }, isPending: false }),
+  useDividendMonthlyAverage: () => ({ data: 4000, isPending: false }),
 }));
 vi.mock("../../Incomes/Reports/hooks", () => ({
-  useIncomesHistoric: () => ({ data: { historic: [] }, isPending: false }),
+  useIncomesHistoric: () => ({ data: { historic: state.history }, isPending: false }),
 }));
 vi.mock("../../Revenues/hooks/useRevenuesIndicators", () => ({
   useHomeRevenuesIndicators: () => ({ data: { avg: 6000 }, isPending: false }),
@@ -61,7 +61,76 @@ vi.mock("../../Revenues/hooks/useRevenuesIndicators", () => ({
 afterEach(() => {
   cleanup();
   state.mutate.mockReset();
+  state.history = [];
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+it("keeps the dividend results visible when the scenario sidebar is collapsed", async () => {
+  const user = userEvent.setup();
+  render(
+    <MemoryRouter>
+      <ThemeProvider theme={createTheme()}>
+        <DividendsOnlyDetail />
+      </ThemeProvider>
+    </MemoryRouter>,
+  );
+
+  const scenario = screen.getByRole("complementary", { name: "Seu cenário" });
+  const panel = within(scenario);
+  expect(panel.getAllByRole("textbox")).toEqual(
+["Patrimônio", "Despesas mensais", "Aportes mensais", "Yield anual"].map((name) =>
+      panel.getByRole("textbox", { name }),
+    ),
+  );
+  const recalculate = panel.getByRole("button", { name: "Recalcular" });
+  expect(recalculate).toBeDisabled();
+  await user.click(panel.getByRole("button", { name: "Aumentar Despesas mensais" }));
+  expect(screen.getByText("100%")).toBeVisible();
+  await user.click(recalculate);
+  expect(screen.getByText("91%")).toBeVisible();
+  expect(screen.getByText(/Sem histórico de proventos/)).toBeVisible();
+
+  await user.click(
+    within(scenario).getByRole("button", { name: "Recolher cenário" }),
+  );
+  expect(screen.queryByRole("textbox", { name: "Despesas mensais" })).toBeNull();
+  expect(screen.getByText(/Sem histórico de proventos/)).toBeVisible();
+
+  await user.click(screen.getByRole("button", { name: "Expandir cenário" }));
+  expect(panel.getByRole("textbox", { name: "Despesas mensais" })).toHaveValue("R$ 5.500");
+  await user.click(panel.getByRole("button", { name: "Resetar Despesas mensais" }));
+  await user.click(panel.getByRole("button", { name: "Recalcular" }));
+  await user.click(panel.getByRole("button", { name: "Premissas avançadas" }));
+  await user.click(panel.getByRole("button", { name: "Aumentar Janela do histórico" }));
+  await user.click(panel.getByRole("button", { name: "Recalcular" }));
+  await user.click(screen.getByRole("button", { name: "Salvar alterações" }));
+  expect(state.mutate).toHaveBeenCalledWith({
+    dividends_only: expect.objectContaining({ history_window_years: 4 }),
+  });
+  expect(screen.getByText("100%")).toBeVisible();
+});
+
+it("shows the walkthrough and strategy description", async () => {
+  const user = userEvent.setup();
+  render(
+    <MemoryRouter>
+      <ThemeProvider theme={createTheme()}>
+        <DividendsOnlyDetail />
+      </ThemeProvider>
+    </MemoryRouter>,
+  );
+
+  const explanation = screen.getByRole("button", { name: "Como funciona a simulação" });
+  expect(explanation).toHaveAttribute("aria-expanded", "false");
+  expect(screen.queryByText("Como calculamos a meta de proventos")).toBeNull();
+  await user.click(explanation);
+  expect(screen.getByText("Como calculamos a meta de proventos")).toBeVisible();
+  await user.click(explanation);
+  expect(explanation).toHaveAttribute("aria-expanded", "false");
+  const about = screen.getByRole("button", { name: "Sobre a estratégia" });
+  await user.click(about);
+  expect(screen.getByText(/sem vender ativos/)).toBeVisible();
 });
 
 it.each([
@@ -109,15 +178,20 @@ it.each([
         screen.getByRole("button", { name: "Aumentar Idade alvo" }),
       );
     } else {
-      screen.getAllByRole("slider")[0].focus();
-      await user.keyboard("{ArrowRight}");
+      await user.click(screen.getByRole("button", { name: "Aumentar Yield anual" }));
     }
+    await user.click(
+      screen.getByRole("button", { name: "Aumentar Patrimônio" }),
+    );
     await user.click(
       await screen.findByRole("button", { name: "Salvar alterações" }),
     );
     expect(state.mutate).toHaveBeenCalledTimes(1);
     expect(state.mutate).toHaveBeenCalledWith({
-      [strategy]: expect.objectContaining(changed),
+      [strategy]: expect.objectContaining({
+        ...changed,
+        simulated_patrimony: expect.any(Number),
+      }),
     });
     await user.click(
       screen.getByRole("button", { name: "Selecionar como ativa" }),

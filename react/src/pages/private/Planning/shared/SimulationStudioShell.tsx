@@ -35,19 +35,20 @@ export type StudioLayout = ReturnType<typeof useStudioLayout>;
 type Props = {
   layout: StudioLayout;
   testId: string;
-  resultsId: string;
+  resultsId?: string;
   renderHeader?: (recalculate: ReactNode) => ReactNode;
-  canRecalculate: boolean;
-  onRecalculate: () => void;
+  canRecalculate?: boolean;
+  onRecalculate?: () => void;
   // The panel's collapse control is only offered on desktop.
   renderPanel: (onCollapse?: () => void) => ReactNode;
-  hasFallbackHistory: boolean;
-  comparisonOpen: boolean;
-  comparisonDisabled: boolean;
-  onComparisonOpenChange: (open: boolean) => void;
-  comparison: ReactNode;
+  keepPanelMounted?: boolean;
+  hasFallbackHistory?: boolean;
+  comparisonOpen?: boolean;
+  comparisonDisabled?: boolean;
+  onComparisonOpenChange?: (open: boolean) => void;
+  comparison?: ReactNode;
   results: ReactNode;
-  explanation: ReactNode;
+  explanation?: ReactNode;
 };
 
 const SimulationStudioShell = ({
@@ -58,6 +59,7 @@ const SimulationStudioShell = ({
   canRecalculate,
   onRecalculate,
   renderPanel,
+  keepPanelMounted = false,
   hasFallbackHistory,
   comparisonOpen,
   comparisonDisabled,
@@ -111,95 +113,118 @@ const SimulationStudioShell = ({
             >
               {mobilePanelOpen ? "Ocultar cenário" : "Editar cenário"}
             </Button>
-            {mobilePanelOpen && panel}
+            {keepPanelMounted ? (
+              <Box sx={{ display: mobilePanelOpen ? "block" : "none" }}>
+                {panel}
+              </Box>
+            ) : (
+              mobilePanelOpen && panel
+            )}
           </Stack>
-        ) : panelCollapsed ? (
-          <Paper
-            elevation={1}
-            sx={{ position: "sticky", top: 80, p: 1, borderRadius: 2 }}
-          >
-            <IconButton
-              aria-label="Expandir cenário"
-              onClick={() => setPanelCollapsed(false)}
-            >
-              <ChevronRightIcon />
-            </IconButton>
-          </Paper>
         ) : (
-          <Stack
-            gap={1}
-            sx={{
-              position: "sticky",
-              top: 80,
-              maxHeight: "calc(100dvh - 96px)",
-              overflowY: "auto",
-            }}
-          >
-            {panel}
-          </Stack>
+          <>
+            {panelCollapsed && (
+              <Paper
+                elevation={1}
+                sx={{ position: "sticky", top: 80, p: 1, borderRadius: 2 }}
+              >
+                <IconButton
+                  aria-label="Expandir cenário"
+                  onClick={() => setPanelCollapsed(false)}
+                >
+                  <ChevronRightIcon />
+                </IconButton>
+              </Paper>
+            )}
+            {(!panelCollapsed || keepPanelMounted) && (
+              <Stack
+                gap={1}
+                sx={{
+                  display: panelCollapsed ? "none" : undefined,
+                  position: "sticky",
+                  top: 80,
+                  maxHeight: "calc(100dvh - 96px)",
+                  overflowY: "auto",
+                }}
+              >
+                {panel}
+              </Stack>
+            )}
+          </>
         )}
 
-        <Stack gap={1} sx={{ minWidth: 0 }}>
-          <Paper elevation={1} sx={{ p: 3, borderRadius: 2 }}>
-            <Stack
-              direction="row"
-              alignItems="center"
-              gap={1}
-              flexWrap="wrap"
-              sx={{ minHeight: 32 }}
-            >
-              <Button
-                size="small"
-                variant="brand-text"
-                aria-expanded={resultsExpanded}
-                aria-controls={resultsId}
-                endIcon={
-                  resultsExpanded ? <ExpandLessIcon /> : <ExpandMoreIcon />
-                }
-                sx={{ alignSelf: "flex-start" }}
-                onClick={() => setResultsExpanded((value) => !value)}
+        {resultsId ? (
+          <Stack gap={1} sx={{ minWidth: 0 }}>
+            <Paper elevation={1} sx={{ p: 3, borderRadius: 2 }}>
+              <Stack
+                direction="row"
+                alignItems="center"
+                gap={1}
+                flexWrap="wrap"
+                sx={{ minHeight: 32 }}
               >
-                {resultsExpanded ? "Recolher simulação" : "Expandir simulação"}
-              </Button>
-              {hasFallbackHistory && (
-                <Chip
-                  size="small"
-                  variant="brand"
-                  label="Histórico complementado"
-                />
-              )}
-              {hasFallbackHistory && (
                 <Button
-                  variant="brand-text"
                   size="small"
-                  disabled={!comparisonOpen && comparisonDisabled}
-                  onClick={() => {
-                    setResultsExpanded(true);
-                    onComparisonOpenChange(!comparisonOpen);
-                  }}
+                  variant="brand-text"
+                  aria-expanded={resultsExpanded}
+                  aria-controls={resultsId}
+                  endIcon={
+                    resultsExpanded ? <ExpandLessIcon /> : <ExpandMoreIcon />
+                  }
+                  sx={{ alignSelf: "flex-start" }}
+                  onClick={() => setResultsExpanded((value) => !value)}
                 >
-                  {comparisonOpen
-                    ? "Fechar comparação"
-                    : "Comparar sem complemento"}
+                  {resultsExpanded
+                    ? "Recolher simulação"
+                    : "Expandir simulação"}
                 </Button>
-              )}
-            </Stack>
-          </Paper>
-          <Collapse
-            in={resultsExpanded}
-            id={resultsId}
-            role="region"
-            aria-label="Resultados da simulação"
-          >
-            <Stack gap={1} sx={{ minWidth: 0 }}>
-              {comparisonOpen && comparison}
-              <Box sx={{ display: comparisonOpen ? "none" : "block" }}>
-                {results}
-              </Box>
-            </Stack>
-          </Collapse>
-          {explanation}
-        </Stack>
+                {hasFallbackHistory && (
+                  <Chip
+                    size="small"
+                    variant="brand"
+                    label="Histórico complementado"
+                  />
+                )}
+                {hasFallbackHistory && (
+                  <Button
+                    variant="brand-text"
+                    size="small"
+                    disabled={!comparisonOpen && comparisonDisabled}
+                    onClick={() => {
+                      setResultsExpanded(true);
+                      onComparisonOpenChange?.(!comparisonOpen);
+                    }}
+                  >
+                    {comparisonOpen
+                      ? "Fechar comparação"
+                      : "Comparar sem complemento"}
+                  </Button>
+                )}
+              </Stack>
+            </Paper>
+            <Collapse
+              in={resultsExpanded}
+              id={resultsId}
+              role="region"
+              aria-label="Resultados da simulação"
+            >
+              <Stack gap={1} sx={{ minWidth: 0 }}>
+                {comparisonOpen && comparison}
+                <Box sx={{ display: comparisonOpen ? "none" : "block" }}>
+                  {results}
+                </Box>
+              </Stack>
+            </Collapse>
+            {explanation}
+          </Stack>
+        ) : explanation ? (
+          <Stack gap={1} sx={{ minWidth: 0 }}>
+            {results}
+            {explanation}
+          </Stack>
+        ) : (
+          results
+        )}
       </Box>
     </>
   );

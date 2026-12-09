@@ -23,7 +23,7 @@ import ExpensePercentageChangeSecondaryIndicator from "../Expenses/Indicators/Pe
 import { useRevenuesIndicators } from "../Revenues/hooks/useRevenuesIndicators";
 import ExpenseRevenuesRatioLinearProgress from "../Expenses/Indicators/ExpenseRevenuesRatioLinearProgress";
 import { useHideValues } from "../../../hooks/useHideValues";
-import { useIncomesAvg } from "../Incomes/Indicators/hooks";
+import { useDividendMonthlyAverage } from "../Incomes/Indicators/hooks";
 import { useAssetsReports } from "../Assets/Reports/AssetAggregationReports/hooks";
 import { GroupBy, Kinds } from "../Assets/Reports/types";
 import type { ReportAggregatedByTypeDataItem } from "../Assets/Reports/types";
@@ -110,9 +110,9 @@ const Indicators = () => {
   } = useRevenuesIndicators({ startDate, endDate });
 
   const {
-    data: { avg: avgPassiveIncome } = { avg: 0 },
+    data: avgPassiveIncome = 0,
     isPending: isIncomesAvgLoading,
-  } = useIncomesAvg({ enabled: selectedMethod === "dividends_only" });
+  } = useDividendMonthlyAverage({ enabled: selectedMethod === "dividends_only" });
 
   const {
     data: assetsReportData,

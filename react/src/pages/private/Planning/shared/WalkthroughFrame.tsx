@@ -53,7 +53,7 @@ type Props = {
   idPrefix: string;
   title: string;
   description: ReactNode;
-  portfolio: readonly {
+  portfolio?: readonly {
     series: Series;
     weight: number;
     fallbackSeries?: Series | null;
@@ -87,56 +87,58 @@ const WalkthroughFrame = ({
           {description}
         </Text>
       </Stack>
-      <Stack gap={1}>
-        <Button
-          variant="brand-text"
-          size="small"
-          sx={{ alignSelf: "flex-start" }}
-          aria-expanded={sourcesExpanded}
-          aria-controls={sourcesId}
-          endIcon={sourcesExpanded ? <ExpandLess /> : <ExpandMore />}
-          onClick={() => setSourcesExpanded((value) => !value)}
-        >
-          Fontes da simulação
-        </Button>
-        <Collapse in={sourcesExpanded} id={sourcesId}>
-          <Stack gap={1}>
-            <Text size={FontSizes.EXTRA_SMALL} color={Colors.neutral400}>
-              Históricos selecionados:{" "}
-              {[...portfolio]
-                .sort((a, b) => b.weight - a.weight)
-                .map((slice, index) => (
-                  <span key={`${slice.series}-${index}`}>
-                    {index > 0 && " · "}
-                    {(slice.weight * 100).toLocaleString("pt-BR", {
-                      minimumFractionDigits: 1,
-                      maximumFractionDigits: 1,
-                    })}
-                    % {sourceLabel(slice.series)}
-                    {slice.fallbackSeries && (
-                      <>
-                        {" "}
-                        (complementado por {sourceLabel(slice.fallbackSeries)})
-                      </>
-                    )}
-                  </span>
-                ))}
-              .
-            </Text>
-            <Text size={FontSizes.EXTRA_SMALL} color={Colors.neutral400}>
-              Inflação:{" "}
-              <Link
-                href="https://www3.bcb.gov.br/sgspub/consultarvalores/consultarValoresSeries.do?hdOidSeriesSelecionadas=433&method=consultarGraficoPorId"
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                IPCA (BCB SGS 433)
-              </Link>
-              .
-            </Text>
-          </Stack>
-        </Collapse>
-      </Stack>
+      {portfolio && (
+        <Stack gap={1}>
+          <Button
+            variant="brand-text"
+            size="small"
+            sx={{ alignSelf: "flex-start" }}
+            aria-expanded={sourcesExpanded}
+            aria-controls={sourcesId}
+            endIcon={sourcesExpanded ? <ExpandLess /> : <ExpandMore />}
+            onClick={() => setSourcesExpanded((value) => !value)}
+          >
+            Fontes da simulação
+          </Button>
+          <Collapse in={sourcesExpanded} id={sourcesId}>
+            <Stack gap={1}>
+              <Text size={FontSizes.EXTRA_SMALL} color={Colors.neutral400}>
+                Históricos selecionados:{" "}
+                {[...portfolio]
+                  .sort((a, b) => b.weight - a.weight)
+                  .map((slice, index) => (
+                    <span key={`${slice.series}-${index}`}>
+                      {index > 0 && " · "}
+                      {(slice.weight * 100).toLocaleString("pt-BR", {
+                        minimumFractionDigits: 1,
+                        maximumFractionDigits: 1,
+                      })}
+                      % {sourceLabel(slice.series)}
+                      {slice.fallbackSeries && (
+                        <>
+                          {" "}
+                          (complementado por {sourceLabel(slice.fallbackSeries)})
+                        </>
+                      )}
+                    </span>
+                  ))}
+                .
+              </Text>
+              <Text size={FontSizes.EXTRA_SMALL} color={Colors.neutral400}>
+                Inflação:{" "}
+                <Link
+                  href="https://www3.bcb.gov.br/sgspub/consultarvalores/consultarValoresSeries.do?hdOidSeriesSelecionadas=433&method=consultarGraficoPorId"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  IPCA (BCB SGS 433)
+                </Link>
+                .
+              </Text>
+            </Stack>
+          </Collapse>
+        </Stack>
+      )}
       <Stepper activeStep={activeStep} alternativeLabel nonLinear>
         {steps.map((label, index) => (
           <Step key={label} active={activeStep === index}>
