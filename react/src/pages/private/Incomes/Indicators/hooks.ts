@@ -16,6 +16,23 @@ export const useIncomesSumCredited = (params: {
     queryFn: () => getSumCredited(params),
   });
 
+export const useDividendMonthlyAverage = ({ enabled = true } = {}) => {
+  const today = new Date();
+  const year = today.getFullYear();
+  const month = today.getMonth();
+  const period = {
+    startDate: new Date(year - 1, month, 1),
+    endDate: new Date(year, month, 0),
+  };
+
+  return useQuery({
+    queryKey: [SUM_CREDITED_QUERY_KEY, period],
+    queryFn: () => getSumCredited(period),
+    select: ({ total }) => total / 12,
+    enabled,
+  });
+};
+
 const AVG_QUERY_KEY = "incomes-avg";
 
 export const useIncomesAvg = ({ enabled = true }: { enabled?: boolean } = {}) =>

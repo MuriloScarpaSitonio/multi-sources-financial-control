@@ -46,9 +46,7 @@ export default function OneOverNDetail() {
   useLayoutEffect(() => {
     if (!edited.current) setPreferences(JSON.parse(savedKey));
   }, [savedKey]);
-  const [simulatedPatrimony, setSimulatedPatrimony] = useState<number | null>(
-    null,
-  );
+  const simulatedPatrimony = preferences.simulated_patrimony;
   const { mutate: updatePreferences, isPending: isUpdating } =
     useUpdatePlanningPreferences();
   const common = useStrategyCommonData();
@@ -133,7 +131,7 @@ export default function OneOverNDetail() {
         draft={draft}
         isPersisting={isUpdating}
         onPreferencesChange={change}
-        onPatrimonyChange={setSimulatedPatrimony}
+        onPatrimonyChange={(value) => change({ simulated_patrimony: value })}
         renderHeader={renderHeader}
         renderExplanation={(snapshot, output) => (
           <StrategyExplanationPanels

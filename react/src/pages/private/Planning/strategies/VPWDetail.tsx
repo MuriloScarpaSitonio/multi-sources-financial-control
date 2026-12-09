@@ -31,9 +31,7 @@ export default function VPWDetail() {
   useLayoutEffect(() => {
     setPreferences(JSON.parse(savedKey));
   }, [savedKey]);
-  const [simulatedPatrimony, setSimulatedPatrimony] = useState<number | null>(
-    null,
-  );
+  const simulatedPatrimony = preferences.simulated_patrimony;
   const { mutate: updatePreferences, isPending: isUpdating } =
     useUpdatePlanningPreferences();
   const common = useStrategyCommonData();
@@ -98,7 +96,7 @@ export default function VPWDetail() {
         draft={draft}
         isPersisting={isUpdating}
         onPreferencesChange={change}
-        onPatrimonyChange={setSimulatedPatrimony}
+        onPatrimonyChange={(value) => change({ simulated_patrimony: value })}
         renderHeader={renderHeader}
         renderExplanation={(snapshot) => (
           <StrategyExplanationPanels

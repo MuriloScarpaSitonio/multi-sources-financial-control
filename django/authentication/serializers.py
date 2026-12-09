@@ -230,6 +230,7 @@ class FirePreferencesSerializer(HistoricalPreferencesSerializer):
 
 
 class DividendsOnlyPreferencesSerializer(serializers.Serializer):
+    simulated_patrimony = serializers.FloatField(required=False, allow_null=True, min_value=0)
     yield_override = serializers.FloatField(
         required=False,
         allow_null=True,
@@ -246,16 +247,26 @@ class DividendsOnlyPreferencesSerializer(serializers.Serializer):
         allow_null=True,
         min_value=0,
     )
+    history_window_years = serializers.IntegerField(
+        required=False,
+        min_value=1,
+        max_value=10,
+    )
 
 
 class OneOverNPreferencesSerializer(HistoricalPreferencesSerializer):
+    simulated_patrimony = serializers.FloatField(required=False, allow_null=True, min_value=0)
     target_depletion_age = serializers.IntegerField(required=False, min_value=70, max_value=105)
     extra_accumulation_years = serializers.IntegerField(required=False, min_value=0, max_value=60)
     monthly_savings_override = serializers.FloatField(required=False, allow_null=True)
     monthly_expenses_override = serializers.FloatField(required=False, allow_null=True, min_value=0)
 
     def validate(self, attrs):
-        for field in ("monthly_savings_override", "monthly_expenses_override"):
+        for field in (
+            "simulated_patrimony",
+            "monthly_savings_override",
+            "monthly_expenses_override",
+        ):
             value = attrs.get(field)
             if value is not None and not isfinite(value):
                 raise serializers.ValidationError({field: "Informe um valor finito."})
@@ -263,6 +274,7 @@ class OneOverNPreferencesSerializer(HistoricalPreferencesSerializer):
 
 
 class VPWPreferencesSerializer(HistoricalPreferencesSerializer):
+    simulated_patrimony = serializers.FloatField(required=False, allow_null=True, min_value=0)
     extra_accumulation_years = serializers.IntegerField(required=False, min_value=0, max_value=60)
     target_age = serializers.IntegerField(
         required=False,

@@ -1,5 +1,7 @@
 import { useMemo, useState } from "react";
 
+import Box from "@mui/material/Box";
+import Paper from "@mui/material/Paper";
 import Skeleton from "@mui/material/Skeleton";
 import Stack from "@mui/material/Stack";
 import Tooltip from "@mui/material/Tooltip";
@@ -18,28 +20,27 @@ import { formatCurrency } from "../utils";
 import { BarChartCreditedAndProvisionedWithAvg } from "../Incomes/Reports/charts";
 import { useIncomesHistoric } from "../Incomes/Reports/hooks";
 import { useHomeRevenuesIndicators } from "../Revenues/hooks/useRevenuesIndicators";
+import FireScenarioNumberInput from "../Planning/fire/FireScenarioNumberInput";
+import {
+  dividendGoal,
+  dividendIncome,
+  formatMonthsAsDuration,
+} from "../Planning/dividendSimulation";
+import DividendsOnlyWalkthrough from "../Planning/DividendsOnlyWalkthrough";
+import ScenarioPanel from "../Planning/shared/ScenarioPanel";
+import { GoalProgressBar } from "../Planning/shared/simulationResultParts";
+import { DEFAULT_DIVIDENDS_ONLY_PREFERENCES } from "../Planning/api";
+import SimulationStudioShell, {
+  useStudioLayout,
+} from "../Planning/shared/SimulationStudioShell";
 import {
   TYPICAL_DIVIDEND_YIELD,
   TYPICAL_TRAILING_IPCA_PCT,
 } from "./consts";
-import ExpenseSimulator from "./ExpenseSimulator";
-import PatrimonySimulator from "./PatrimonySimulator";
-import PersistedSlider from "./PersistedSlider";
-import SavingsSimulator from "./SavingsSimulator";
+import { MetricBlock } from "./FireSimulationResults";
 
-// Format months as "~Xa Ym" or "~Xa" or "~Ym".
-const formatMonthsAsDuration = (months: number): string => {
-  if (!isFinite(months)) return "nunca";
-  if (months <= 0) return "agora";
-  if (months < 12) {
-    const m = Math.max(1, Math.ceil(months));
-    return `~${m} ${m === 1 ? "mês" : "meses"}`;
-  }
-  const years = Math.floor(months / 12);
-  const rem = Math.round(months - years * 12);
-  if (rem === 0) return `~${years} ano${years === 1 ? "" : "s"}`;
-  return `~${years}a ${rem}m`;
-};
+const DEFAULT_WINDOW_YEARS =
+  DEFAULT_DIVIDENDS_ONLY_PREFERENCES.history_window_years;
 
 const formatMonthsAsCompactDuration = (months: number): string => {
   if (!isFinite(months)) return "nunca";
@@ -74,14 +75,17 @@ type DividendsOnlyIndicatorProps = {
   isLoading: boolean;
   compact?: boolean;
   hideLabel?: boolean;
-  persistEnabled?: boolean;
   isPersisting?: boolean;
+  simulatedPatrimony?: number | null;
+  onSimulatedPatrimonyChange?: (value: number | null) => void;
   simulatedYield?: number | null;
   onSimulatedYieldChange?: (value: number | null) => void;
   simulatedSavings?: number | null;
   onSimulatedSavingsChange?: (value: number | null) => void;
   simulatedExpenses?: number | null;
   onSimulatedExpensesChange?: (value: number | null) => void;
+  windowYears?: number;
+  onWindowYearsChange?: (value: number) => void;
 };
 
 const DividendsOnlyIndicator = ({
@@ -91,22 +95,30 @@ const DividendsOnlyIndicator = ({
   isLoading,
   compact = false,
   hideLabel = false,
-  persistEnabled = false,
   isPersisting = false,
+  simulatedPatrimony: controlledSimulatedPatrimony,
+  onSimulatedPatrimonyChange,
   simulatedYield: controlledSimulatedYield,
   onSimulatedYieldChange,
   simulatedSavings: controlledSimulatedSavings,
   onSimulatedSavingsChange,
   simulatedExpenses: controlledSimulatedExpenses,
   onSimulatedExpensesChange,
+  windowYears: controlledWindowYears,
+  onWindowYearsChange,
 }: DividendsOnlyIndicatorProps) => {
   const { hideValues } = useHideValues();
+  const layout = useStudioLayout();
   const currentYield = patrimonyTotal > 0 ? (avgPassiveIncome * 12 / patrimonyTotal) * 100 : 6;
   const [localSimulatedYield, setLocalSimulatedYield] = useState<number | null>(null);
-  const [simulatedPatrimony, setSimulatedPatrimony] = useState<number | null>(null);
+  const [localSimulatedPatrimony, setLocalSimulatedPatrimony] = useState<number | null>(null);
   const [localSimulatedSavings, setLocalSimulatedSavings] = useState<number | null>(null);
   const [localSimulatedExpenses, setLocalSimulatedExpenses] = useState<number | null>(null);
-  const [windowYears, setWindowYears] = useState(3);
+  const [localWindowYears, setLocalWindowYears] = useState(DEFAULT_WINDOW_YEARS);
+  const simulatedPatrimony =
+    controlledSimulatedPatrimony !== undefined
+      ? controlledSimulatedPatrimony
+      : localSimulatedPatrimony;
   const simulatedYield =
     controlledSimulatedYield !== undefined
       ? controlledSimulatedYield
@@ -119,6 +131,10 @@ const DividendsOnlyIndicator = ({
     controlledSimulatedExpenses !== undefined
       ? controlledSimulatedExpenses
       : localSimulatedExpenses;
+  const setSimulatedPatrimony = (value: number | null) => {
+    if (onSimulatedPatrimonyChange) onSimulatedPatrimonyChange(value);
+    else setLocalSimulatedPatrimony(value);
+  };
   const setSimulatedYield = (value: number | null) => {
     if (onSimulatedYieldChange) onSimulatedYieldChange(value);
     else setLocalSimulatedYield(value);
@@ -131,20 +147,47 @@ const DividendsOnlyIndicator = ({
     if (onSimulatedExpensesChange) onSimulatedExpensesChange(value);
     else setLocalSimulatedExpenses(value);
   };
-  const effectiveYield = simulatedYield ?? currentYield;
-  const effectivePatrimony = simulatedPatrimony ?? patrimonyTotal;
+  const setWindowYears = (value: number) => {
+    if (onWindowYearsChange) onWindowYearsChange(value);
+    else setLocalWindowYears(value);
+  };
+  // The panel edits the draft; results keep the last recalculated scenario.
+  const draft = {
+    yield: simulatedYield,
+    patrimony: simulatedPatrimony,
+    savings: simulatedSavings,
+    expenses: simulatedExpenses,
+    windowYears: controlledWindowYears ?? localWindowYears,
+  };
+  const [applied, setApplied] = useState<typeof draft | null>(null);
+  const shown = applied ?? draft;
+  const canRecalculate =
+    applied !== null &&
+    (Object.keys(draft) as (keyof typeof draft)[]).some(
+      (key) => draft[key] !== applied[key],
+    );
+  const edit =
+    <T,>(set: (value: T) => void) =>
+    (value: T) => {
+      setApplied((current) => current ?? draft);
+      set(value);
+    };
+  const windowYears = shown.windowYears;
+  const effectiveYield = shown.yield ?? currentYield;
+  const effectivePatrimony = shown.patrimony ?? patrimonyTotal;
   // Forward-looking only: coverage %, required patrimony, time-to-goal use this.
   // Historical diagnostics (Pior trimestre, Cobertura média, YoY) intentionally stay anchored
   // to the real avgExpenses so they don't shift counterfactually with the slider.
-  const effectiveExpenses = simulatedExpenses ?? avgExpenses;
+  const effectiveExpenses = shown.expenses ?? avgExpenses;
 
   const { data: revenuesIndicators } = useHomeRevenuesIndicators();
   const avgRevenues = revenuesIndicators?.avg ?? 0;
   const defaultSavings = Math.max(0, avgRevenues - avgExpenses);
-  const monthlySavings = simulatedSavings ?? defaultSavings;
+  const monthlySavings = shown.savings ?? defaultSavings;
 
-  const simulatedMonthlyIncome = (effectivePatrimony * (effectiveYield / 100)) / 12;
-  const displayIncome = simulatedPatrimony !== null || simulatedYield !== null
+  const simulatedMonthlyIncome = dividendIncome(effectivePatrimony, effectiveYield);
+  const usesYieldEstimate = shown.patrimony !== null || shown.yield !== null;
+  const displayIncome = usesYieldEstimate
     ? simulatedMonthlyIncome
     : avgPassiveIncome;
   const coveragePercentage =
@@ -243,167 +286,153 @@ const DividendsOnlyIndicator = ({
     return <Skeleton height={48} sx={{ borderRadius: "10px" }} />;
   }
 
-  const avgPassiveIncomeFormatted = hideValues
-    ? "***"
-    : formatCurrency(avgPassiveIncome);
-  const avgExpensesFormatted = hideValues ? "***" : formatCurrency(avgExpenses);
-  const tooltipTitle = `Viver apenas de proventos: média mensal de proventos (${avgPassiveIncomeFormatted}) / média mensal de despesas FIRE (${avgExpensesFormatted}). Meta: 100% para cobrir todas as despesas apenas com dividendos e proventos.`;
+  const money = (value: number) => (hideValues ? "***" : formatCurrency(value));
+  const tooltipTitle = `Os proventos mensais do cenário (${money(displayIncome)}) são divididos pelas despesas mensais (${money(effectiveExpenses)}). A meta de 100% indica cobertura na média.`;
 
-  const requiredPatrimony =
-    effectiveYield > 0
-      ? (effectiveExpenses * 12) / (effectiveYield / 100)
-      : 0;
+  const scenario = {
+    patrimony: effectivePatrimony,
+    annualYield: effectiveYield,
+    monthlySavings,
+    expenses: effectiveExpenses,
+  };
+  const goal = dividendGoal(scenario);
+  const { target: requiredPatrimony, months: monthsToGoal } = goal;
+  const hasGoal = effectiveYield > 0 && effectiveExpenses > 0;
+  const monthlyGap = displayIncome - effectiveExpenses;
 
-  // Months until effectivePatrimony reaches requiredPatrimony, given monthlySavings + reinvested yield.
-  // Formula: t = ln((goal + c/r) / (current + c/r)) / ln(1+r), where r = yield/12.
-  // Treats yield as the compounding rate — i.e., assumes asset prices stay flat in real terms
-  // (conservative bound — see "Entenda esses valores").
-  const monthsToGoal = (() => {
-    if (effectivePatrimony >= requiredPatrimony) return 0;
-    if (requiredPatrimony <= 0) return 0;
-    const r = effectiveYield / 100 / 12;
-    const c = monthlySavings;
-    const p0 = effectivePatrimony;
-    const goal = requiredPatrimony;
-    if (r <= 0 && c <= 0) return Infinity;
-    if (r <= 0) return (goal - p0) / c;
-    if (c <= 0) {
-      if (p0 <= 0) return Infinity;
-      return Math.log(goal / p0) / Math.log(1 + r);
-    }
-    return Math.log((goal + c / r) / (p0 + c / r)) / Math.log(1 + r);
-  })();
-
-  return (
+  const results = (
     <Stack gap={0.5}>
-      <Tooltip title={tooltipTitle} arrow placement="top">
-        <div style={{ position: "relative" }}>
-          <ProgressBar
-            variant="determinate"
-            value={Math.min(coveragePercentage, 100)}
-          />
-          <Stack
-            direction="row"
-            justifyContent="space-between"
-            alignItems="center"
+      {compact ? (
+        <>
+          <Tooltip title={tooltipTitle} arrow placement="top">
+            <div style={{ position: "relative" }}>
+              <ProgressBar
+                variant="determinate"
+                value={Math.min(coveragePercentage, 100)}
+              />
+              <Stack
+                direction="row"
+                justifyContent="space-between"
+                alignItems="center"
+                sx={{
+                  position: "absolute",
+                  top: "50%",
+                  left: 0,
+                  right: 0,
+                  transform: "translateY(-50%)",
+                  px: 1.5,
+                  textShadow: "0 1px 2px rgba(0, 0, 0, 0.6)",
+                }}
+              >
+                {!hideLabel && (
+                  <Text
+                    color={Colors.neutral0}
+                    weight={FontWeights.MEDIUM}
+                    size={FontSizes.SEMI_SMALL}
+                  >
+                    Viver de proventos
+                  </Text>
+                )}
+                {hideValues ? (
+                  <Skeleton
+                    sx={{
+                      bgcolor: getColor(Colors.neutral300),
+                      width: "60px",
+                    }}
+                    animation={false}
+                  />
+                ) : (
+                  <Text
+                    color={Colors.neutral0}
+                    weight={FontWeights.SEMI_BOLD}
+                    size={FontSizes.SEMI_SMALL}
+                  >
+                    {coveragePercentage.toFixed(1)}%
+                  </Text>
+                )}
+              </Stack>
+            </div>
+          </Tooltip>
+          <Text size={FontSizes.EXTRA_SMALL} color={Colors.neutral400}>
+            Meta: {money(requiredPatrimony)}
+            {coveragePercentage < 100 && monthlySavings > 0
+              ? ` (${formatMonthsAsCompactDuration(monthsToGoal)} no ritmo atual)`
+              : ""}
+          </Text>
+        </>
+      ) : (
+        <Stack gap={1.25} mb={1}>
+          <Text size={FontSizes.SMALL} weight={FontWeights.SEMI_BOLD}>
+            Resultado da simulação
+          </Text>
+          <Box
             sx={{
-              position: "absolute",
-              top: "50%",
-              left: 0,
-              right: 0,
-              transform: "translateY(-50%)",
-              px: 1.5,
-              textShadow: "0 1px 2px rgba(0, 0, 0, 0.6)",
+              display: "grid",
+              gap: 1.25,
+              gridTemplateColumns: {
+                xs: "1fr",
+                sm: "repeat(3, minmax(0, 1fr))",
+              },
             }}
           >
-            {!hideLabel && (
-              <Text
-                color={Colors.neutral0}
-                weight={FontWeights.MEDIUM}
-                size={FontSizes.SEMI_SMALL}
-              >
-                Viver de proventos
-              </Text>
-            )}
-            {hideValues ? (
-              <Skeleton
-                sx={{
-                  bgcolor: getColor(Colors.neutral300),
-                  width: "60px",
-                }}
-                animation={false}
+            <MetricBlock
+              label="Patrimônio atual"
+              value={money(effectivePatrimony)}
+              hideValues={hideValues}
+            >
+              <GoalProgressBar
+                progress={coveragePercentage}
+                goalLabel="meta de proventos"
+                hideValues={hideValues}
+                tooltip={tooltipTitle}
               />
-            ) : (
-              <Text
-                color={Colors.neutral0}
-                weight={FontWeights.SEMI_BOLD}
-                size={FontSizes.SEMI_SMALL}
-              >
-                {coveragePercentage.toFixed(1)}%
-              </Text>
-            )}
-          </Stack>
-        </div>
-      </Tooltip>
-      <Stack direction="row" alignItems="center" gap={2} flexWrap="wrap">
-        <Text size={FontSizes.EXTRA_SMALL} color={Colors.neutral400}>
-          {compact
-            ? `Meta: ${hideValues ? "***" : formatCurrency(requiredPatrimony)}${
-                coveragePercentage < 100 && monthlySavings > 0
-                  ? ` (${formatMonthsAsCompactDuration(monthsToGoal)} no ritmo atual)`
-                  : ""
-              }`
-            : `Proventos: ${hideValues ? "***" : formatCurrency(displayIncome)}/mês · Despesas: ${
-                hideValues ? "***" : formatCurrency(avgExpenses)
-              }/mês`}
-        </Text>
-        {!compact && effectiveYield > 0 && avgExpenses > 0 && (
-          <Text
-            size={FontSizes.EXTRA_SMALL}
-            color={coveragePercentage >= 100 ? Colors.brand : Colors.danger200}
-            weight={FontWeights.MEDIUM}
-          >
-            {coveragePercentage >= 100
-              ? `Independência financeira atingida! Sobram ${hideValues ? '***' : formatCurrency(displayIncome - effectiveExpenses)}/mês`
-              : `Com yield ${effectiveYield.toFixed(1)}%, independência financeira quando acumular ${
-                  hideValues ? "***" : formatCurrency(requiredPatrimony)
-                } (faltam ${
-                  hideValues
-                    ? "***"
-                    : formatCurrency(
-                        Math.max(requiredPatrimony - effectivePatrimony, 0),
-                      )
-                }, ${formatMonthsAsDuration(monthsToGoal)} a esse ritmo de aporte)`}
-          </Text>
-        )}
-      </Stack>
-      {!compact && (
-        <>
-          <Stack direction="row" alignItems="center" gap={2}>
-            <PersistedSlider
-              value={effectiveYield}
-              onChange={(v) => setSimulatedYield(v)}
-              renderLabel={(v) => (
-                <Text size={FontSizes.EXTRA_SMALL} color={Colors.neutral400}>
-                  Yield: {v.toFixed(1)}% a.a.
-                </Text>
-              )}
-              enabled={persistEnabled}
-              isPersisting={isPersisting}
-              min={1}
-              max={15}
-              step={0.5}
-              showReset={simulatedYield !== null}
-              onReset={() => setSimulatedYield(null)}
+            </MetricBlock>
+            <MetricBlock
+              label="Meta de proventos"
+              value={hasGoal ? money(requiredPatrimony) : "—"}
+              sub={
+                !hasGoal
+                  ? undefined
+                  : coveragePercentage >= 100
+                    ? "Meta atingida"
+                    : `Faltam ${money(Math.max(requiredPatrimony - effectivePatrimony, 0))}`
+              }
+              hideValues={hideValues}
             />
-            <PatrimonySimulator
-              value={effectivePatrimony}
-              onChange={setSimulatedPatrimony}
-              onReset={() => setSimulatedPatrimony(null)}
-              patrimonyTotal={patrimonyTotal}
-              showReset={simulatedPatrimony !== null}
-              isPersisting={isPersisting}
+            <MetricBlock
+              label="Quando a renda cobre as despesas?"
+              value={
+                !hasGoal
+                  ? "—"
+                  : coveragePercentage >= 100
+                    ? "Hoje"
+                    : isFinite(monthsToGoal)
+                      ? formatMonthsAsDuration(monthsToGoal)
+                      : "Meta não alcançada"
+              }
+              sub="No ritmo de aporte atual"
+              tone={hasGoal && !isFinite(monthsToGoal) ? "bad" : "good"}
             />
-            <ExpenseSimulator
-              value={effectiveExpenses}
-              onChange={setSimulatedExpenses}
-              onReset={() => setSimulatedExpenses(null)}
-              avgMonthlyExpenses={avgExpenses}
-              showReset={simulatedExpenses !== null}
-              enabled={persistEnabled}
-              isPersisting={isPersisting}
+            <MetricBlock
+              label="Renda de proventos"
+              value={`${money(displayIncome)}/mês`}
+              sub={`Yield ${effectiveYield.toLocaleString("pt-BR", { maximumFractionDigits: 1 })}%`}
+              hideValues={hideValues}
             />
-          </Stack>
-          <SavingsSimulator
-            value={monthlySavings}
-            onChange={setSimulatedSavings}
-            onReset={() => setSimulatedSavings(null)}
-            avgMonthlySavings={defaultSavings}
-            showReset={simulatedSavings !== null}
-            enabled={persistEnabled}
-            isPersisting={isPersisting}
-          />
-        </>
+            <MetricBlock
+              label="Despesas"
+              value={`${money(effectiveExpenses)}/mês`}
+              hideValues={hideValues}
+            />
+            <MetricBlock
+              label="Folga mensal"
+              value={`${monthlyGap >= 0 ? "Sobram" : "Faltam"} ${money(Math.abs(monthlyGap))}/mês`}
+              sub="Renda menos despesas"
+              tone={monthlyGap < 0 ? "bad" : "good"}
+              hideValues={hideValues}
+            />
+          </Box>
+        </Stack>
       )}
       {!compact && (
         <Text size={FontSizes.EXTRA_SMALL} color={Colors.neutral400}>
@@ -527,22 +556,6 @@ const DividendsOnlyIndicator = ({
                   )}
                 </>
               )}
-              <Stack direction="row" alignItems="center" gap={1}>
-                <PersistedSlider
-                  value={windowYears}
-                  onChange={(v) => setWindowYears(v)}
-                  renderLabel={(v) => (
-                    <Text size={FontSizes.EXTRA_SMALL} color={Colors.neutral400}>
-                      Janela: {v}a
-                    </Text>
-                  )}
-                  isPersisting={isPersisting}
-                  min={1}
-                  max={10}
-                  step={1}
-                  marks
-                />
-              </Stack>
             </Stack>
           )}
           {isHistoricLoading ? (
@@ -569,6 +582,86 @@ const DividendsOnlyIndicator = ({
         </Stack>
       )}
     </Stack>
+  );
+
+  if (compact) return results;
+
+  return (
+    <SimulationStudioShell
+      layout={layout}
+      testId="dividends-only-studio"
+      keepPanelMounted
+      renderPanel={(onCollapse) => (
+        <ScenarioPanel
+          patrimony={{
+            value: draft.patrimony ?? patrimonyTotal,
+            isOverridden: draft.patrimony !== null,
+            onChange: edit(setSimulatedPatrimony),
+          }}
+          expenses={{
+            value: draft.expenses ?? avgExpenses,
+            isOverridden: draft.expenses !== null,
+            onChange: edit(setSimulatedExpenses),
+          }}
+          monthlySavings={{
+            value: draft.savings ?? defaultSavings,
+            isOverridden: draft.savings !== null,
+            onChange: edit(setSimulatedSavings),
+          }}
+          fields={
+            <FireScenarioNumberInput
+              label="Yield anual"
+              value={draft.yield ?? currentYield}
+              min={1}
+              max={15}
+              step={0.5}
+              decimalScale={2}
+              suffix="% a.a."
+              disabled={isPersisting}
+              onChange={edit(setSimulatedYield)}
+              onReset={
+                draft.yield !== null
+                  ? () => edit(setSimulatedYield)(null)
+                  : undefined
+              }
+            />
+          }
+          advanced={
+            <FireScenarioNumberInput
+              label="Janela do histórico"
+              tooltip="Período usado nos indicadores históricos e no gráfico de proventos."
+              value={draft.windowYears}
+              min={1}
+              max={10}
+              step={1}
+              decimalScale={0}
+              suffix=" anos"
+              disabled={isPersisting}
+              onChange={edit(setWindowYears)}
+              onReset={
+                draft.windowYears !== DEFAULT_WINDOW_YEARS
+                  ? () => edit(setWindowYears)(DEFAULT_WINDOW_YEARS)
+                  : undefined
+              }
+            />
+          }
+          canRecalculate={canRecalculate}
+          isCalculating={false}
+          onRecalculate={() => setApplied(null)}
+          isPersisting={isPersisting}
+          onCollapse={onCollapse}
+        />
+      )}
+      explanation={<DividendsOnlyWalkthrough scenario={scenario} />}
+      results={
+        <Paper
+          elevation={1}
+          sx={{ p: { xs: 2, md: 3 }, minWidth: 0, borderRadius: 2 }}
+        >
+          {results}
+        </Paper>
+      }
+    />
   );
 };
 

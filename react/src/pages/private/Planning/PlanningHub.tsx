@@ -19,7 +19,7 @@ import { useAssetsReports } from "../Assets/Reports/AssetAggregationReports/hook
 import { GroupBy, Kinds } from "../Assets/Reports/types";
 import { useBankAccountsSummary } from "../Expenses/hooks";
 import { useHomeExpensesIndicators } from "../Expenses/Indicators/hooks";
-import { useIncomesAvg } from "../Incomes/Indicators/hooks";
+import { useDividendMonthlyAverage } from "../Incomes/Indicators/hooks";
 import { useHomeRevenuesIndicators } from "../Revenues/hooks/useRevenuesIndicators";
 import DividendsOnlyIndicator from "../Home/DividendsOnlyIndicator";
 import ConstantDollarIndicator from "../Home/ConstantDollarIndicator";
@@ -81,9 +81,9 @@ const PlanningHub = () => {
     isError: isExpensesError,
   } = useHomeExpensesIndicators({ includeFireAvg: true });
   const {
-    data: { avg: avgPassiveIncome } = { avg: 0 },
+    data: avgPassiveIncome = 0,
     isPending: isIncomesLoading,
-  } = useIncomesAvg();
+  } = useDividendMonthlyAverage();
   const {
     data: revenuesIndicators,
     isPending: isRevenuesLoading,
