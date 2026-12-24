@@ -221,7 +221,7 @@ class ExpenseRepository(AbstractExpenseRepository):
                     **data,
                     **extra_data,
                 )
-                for i in range(1, 12)
+                for i in range(1, 13)
             )
         )
 
@@ -419,7 +419,7 @@ class RevenueRepository(AbstractRevenueRepository):
                     created_at=created_at + relativedelta(months=i),
                     **data,
                 )
-                for i in range(1, 12)
+                for i in range(1, 13)
             )
         )
 

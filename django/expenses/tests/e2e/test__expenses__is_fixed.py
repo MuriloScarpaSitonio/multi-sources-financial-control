@@ -56,10 +56,10 @@ def test__create__is_fixed(client, bank_account):
             source=CREDIT_CARD_SOURCE,
             is_fixed=True,
         ).count()
-        == 12
+        == 13
     )
     assert Expense.objects.only("created_at").latest("created_at").created_at == date(
-        year=2021, month=12, day=1
+        year=2022, month=1, day=1
     )
 
 
@@ -137,9 +137,9 @@ def test__create__is_fixed__tags(client, bank_account):
         source=CREDIT_CARD_SOURCE,
         is_fixed=True,
     )
-    assert qs.count() == 12
+    assert qs.count() == 13
     assert Expense.objects.only("created_at").latest("created_at").created_at == date(
-        year=2021, month=12, day=1
+        year=2022, month=1, day=1
     )
 
     for expense in qs:
@@ -614,7 +614,7 @@ def test__update__is_fixed__false_to_true(client, expense, bank_account, perform
         recurring_id__isnull=False,
         recurring_id=expense.recurring_id,
         description=expense.description,
-    ).values("created_at__month", "created_at__year").distinct().count() == (12 if perform else 1)
+    ).values("created_at__month", "created_at__year").distinct().count() == (13 if perform else 1)
 
 
 @pytest.mark.parametrize("perform", (True, False))

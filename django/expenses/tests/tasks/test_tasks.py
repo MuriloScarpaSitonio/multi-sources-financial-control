@@ -6,7 +6,9 @@ import pytest
 from dateutil.relativedelta import relativedelta
 
 from authentication.choices import SubscriptionStatus
+from config.settings.base import BASE_API_URL
 
+from ...choices import CREDIT_CARD_SOURCE
 from ...models import Expense, Revenue
 from ...service_layer.tasks import (
     create_fixed_expenses_from_last_month,
@@ -40,28 +42,49 @@ def test__create_fixed_expenses_from_last_month(user):
     assert non_fixed_count == non_fixed_qs.count()
 
 
-@pytest.mark.skip("Skip while we don't have properly fixed revenues flow")
-def test__create_fixed_revenues_from_last_month(user, revenue):
-    # GIVEN
-    today = timezone.localdate()
-
-    revenue.created_at = revenue.created_at - relativedelta(months=1)
-    revenue.save()
-
-    # WHEN
-    create_fixed_revenues_from_last_month(user_id=user.pk)
-
-    # THEN
-    assert Revenue.objects.count() == 2
-    assert (
-        Revenue.objects.filter(
-            user_id=user.pk,
-            is_fixed=True,
-            created_at__month=today.month,
-            created_at__year=today.year,
-        ).count()
-        == 1
+@pytest.mark.freeze_time("2026-12-15 12:00")
+@pytest.mark.parametrize(
+    ("resource", "model", "renew", "extra"),
+    [
+        (
+            "expenses",
+            Expense,
+            create_fixed_expenses_from_last_month,
+            {"source": CREDIT_CARD_SOURCE, "category": "Casa"},
+        ),
+        ("revenues", Revenue, create_fixed_revenues_from_last_month, {"category": "Outros"}),
+    ],
+)
+def test__fixed_series_renews_after_first_month(
+    client, user, bank_account, freezer, resource, model, renew, extra
+):
+    start = timezone.localdate()
+    response = client.post(
+        f"/{BASE_API_URL}{resource}?perform_actions_on_future_fixed_entities=true",
+        data={
+            "value": 100,
+            "description": "Monthly",
+            "created_at": start.strftime("%d/%m/%Y"),
+            "is_fixed": True,
+            "bank_account_description": bank_account.description,
+            **extra,
+        },
     )
+    assert response.status_code == 201
+    series = model.objects.filter(user=user, is_fixed=True)
+    assert series.count() == 13
+
+    # A run in the creation month already has its target covered.
+    renew(user_id=user.pk)
+    assert series.count() == 13
+
+    freezer.move_to("2027-01-01 12:00")
+    renew(user_id=user.pk)
+    renew(user_id=user.pk)
+    assert series.values("recurring_id").distinct().count() == 1
+    assert list(series.order_by("created_at").values_list("created_at", flat=True)) == [
+        start + relativedelta(months=i) for i in range(14)
+    ]
 
 
 class TestDecrementCreditCardBillForAccount:
