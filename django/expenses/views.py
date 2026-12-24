@@ -274,9 +274,6 @@ class RevenueViewSet(_PersonalFinanceViewSet):
             kwargs["recurring_id"] = uuid4()
         elif from_fixed_to_not_fixed:
             kwargs["recurring_id"] = None
-            kwargs["renew_on_day"] = None
-        elif serializer.instance.renew_on_day and to_created_at != prev_created_at:
-            kwargs["renew_on_day"] = to_created_at.day
 
         revenue: RevenueDomainModel = serializer.save(**kwargs).to_domain()
         uow = RevenueUnitOfWork(

@@ -218,11 +218,10 @@ class ExpenseRepository(AbstractExpenseRepository):
                 Expense(
                     user_id=self.user_id,
                     created_at=created_at + relativedelta(months=i),
-                    renew_on_day=created_at.day if i == 11 else None,
                     **data,
                     **extra_data,
                 )
-                for i in range(1, 12)
+                for i in range(1, 13)
             )
         )
 
@@ -242,10 +241,6 @@ class ExpenseRepository(AbstractExpenseRepository):
         extra_data = data.pop("extra_data")
 
         expense = Expense.objects.get(id=dto.id)
-        if not dto.is_fixed:
-            expense.renew_on_day = None
-        elif expense.renew_on_day and expense.created_at != dto.created_at:
-            expense.renew_on_day = dto.created_at.day
         for key, value in {**data, **extra_data}.items():
             setattr(expense, key, value)
         expense.save()
@@ -302,13 +297,11 @@ class ExpenseRepository(AbstractExpenseRepository):
                 # `releativedelta` doesn't work with django's `F` object so this doesn't work:
                 # date_fiff = instance.created_at - validated_data["created_at"]
                 # F("created_at") - relativedelta(seconds=int(date_diff.total_seconds()))
-                expense.created_at += relativedelta(day=created_at.day)
-                if expense.renew_on_day is not None:
-                    expense.renew_on_day = created_at.day
+                expense.created_at = expense.created_at.replace(day=created_at.day)
                 expenses.append(expense)
 
             # TODO try to remove this intermediary query
-            Expense.objects.bulk_update(objs=expenses, fields=("created_at", "renew_on_day"))
+            Expense.objects.bulk_update(objs=expenses, fields=("created_at",))
 
         data.pop("installments")
         data.pop("installments_id")
@@ -424,10 +417,9 @@ class RevenueRepository(AbstractRevenueRepository):
                 Revenue(
                     user_id=self.user_id,
                     created_at=created_at + relativedelta(months=i),
-                    renew_on_day=created_at.day if i == 11 else None,
                     **data,
                 )
-                for i in range(1, 12)
+                for i in range(1, 13)
             )
         )
 
@@ -447,13 +439,11 @@ class RevenueRepository(AbstractRevenueRepository):
                 # `releativedelta` doesn't work with django's `F` object so this doesn't work:
                 # date_fiff = instance.created_at - validated_data["created_at"]
                 # F("created_at") - relativedelta(seconds=int(date_diff.total_seconds()))
-                revenue.created_at += relativedelta(day=created_at.day)
-                if revenue.renew_on_day is not None:
-                    revenue.renew_on_day = created_at.day
+                revenue.created_at = revenue.created_at.replace(day=created_at.day)
                 revenues.append(revenue)
 
             # TODO try to remove this intermediary query
-            Revenue.objects.bulk_update(objs=revenues, fields=("created_at", "renew_on_day"))
+            Revenue.objects.bulk_update(objs=revenues, fields=("created_at",))
 
         future_qs.update(**data)
 

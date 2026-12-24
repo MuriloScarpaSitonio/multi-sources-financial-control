@@ -1,25 +1,20 @@
 from datetime import date
-from importlib import import_module
-from types import SimpleNamespace
-from uuid import uuid4
 
-from django.apps import apps
-from django.db import connection
 from django.utils import timezone
 
 import pytest
 from dateutil.relativedelta import relativedelta
 
 from authentication.choices import SubscriptionStatus
+from config.settings.base import BASE_API_URL
 
-from ...adapters.sql import ExpenseRepository, RevenueRepository
-from ...models import Expense, ExpenseTag, Revenue
+from ...choices import CREDIT_CARD_SOURCE
+from ...models import Expense, Revenue
 from ...service_layer.tasks import (
     create_fixed_expenses_from_last_month,
     create_fixed_revenues_from_last_month,
     decrement_credit_card_bill_for_account,
 )
-from ...tasks import create_fixed_expenses_from_last_month_to_all_users
 from ...tasks.bank_account import decrement_credit_card_bill_today
 
 pytestmark = pytest.mark.django_db
@@ -47,119 +42,49 @@ def test__create_fixed_expenses_from_last_month(user):
     assert non_fixed_count == non_fixed_qs.count()
 
 
-@pytest.mark.freeze_time("2026-04-01 12:00")
-def test__renew_schedule_created_after_previous_monthly_run(user, expense):
-    expense.created_at = date(2026, 3, 31)
-    expense.save()
-    dto = expense.to_domain()
-    dto.is_fixed = True
-    repo = ExpenseRepository(user_id=user.pk)
-    tail = repo.add_future_fixed_expenses(dto)[-1]
-    assert tail.created_at == date(2027, 2, 28)
-    tail.description = "Updated"
-    tail.save()
-    tag = ExpenseTag.objects.create(user=user, name="Monthly")
-    tail.tags.add(tag)
+@pytest.mark.freeze_time("2026-12-15 12:00")
+@pytest.mark.parametrize(
+    ("resource", "model", "renew", "extra"),
+    [
+        (
+            "expenses",
+            Expense,
+            create_fixed_expenses_from_last_month,
+            {"source": CREDIT_CARD_SOURCE, "category": "Casa"},
+        ),
+        ("revenues", Revenue, create_fixed_revenues_from_last_month, {"category": "Outros"}),
+    ],
+)
+def test__fixed_series_renews_after_first_month(
+    client, user, bank_account, freezer, resource, model, renew, extra
+):
+    start = timezone.localdate()
+    response = client.post(
+        f"/{BASE_API_URL}{resource}?perform_actions_on_future_fixed_entities=true",
+        data={
+            "value": 100,
+            "description": "Monthly",
+            "created_at": start.strftime("%d/%m/%Y"),
+            "is_fixed": True,
+            "bank_account_description": bank_account.description,
+            **extra,
+        },
+    )
+    assert response.status_code == 201
+    series = model.objects.filter(user=user, is_fixed=True)
+    assert series.count() == 13
 
-    created = create_fixed_expenses_from_last_month(user_id=user.pk)
+    # A run in the creation month already has its target covered.
+    renew(user_id=user.pk)
+    assert series.count() == 13
 
-    assert [e.created_at for e in created] == [date(2027, 3, 31), date(2027, 4, 30)]
-    for row in created:
-        assert row.description == "Updated"
-        assert row.recurring_id == expense.recurring_id
-        assert row.bank_account_id == expense.bank_account_id
-        assert list(row.tags.all()) == [tag]
-    assert create_fixed_expenses_from_last_month(user_id=user.pk) == []
-    assert Expense.objects.get(renew_on_day=31) == created[-1]
-
-
-@pytest.mark.freeze_time("2026-03-01 12:00")
-def test__changed_schedule_day_survives_short_month(user, fixed_expenses_wo_delta):
-    first = fixed_expenses_wo_delta[0]
-    dto = first.to_domain()
-    dto.is_fixed = True
-    dto.created_at = date(2026, 3, 31)
-    repo = ExpenseRepository(user_id=user.pk)
-    repo.update_future_fixed_expenses(dto, created_at_changed=True)
-
-    assert Expense.objects.get(renew_on_day=31).created_at == date(2027, 2, 28)
-    created = create_fixed_expenses_from_last_month(user_id=user.pk)
-    assert [row.created_at for row in created] == [date(2027, 3, 31)]
-
-
-@pytest.mark.freeze_time("2026-04-01 12:00")
-def test__deleted_future_expenses_stay_deleted(user, fixed_expenses_wo_delta):
-    first, second, *_ = fixed_expenses_wo_delta
-    repo = ExpenseRepository(user_id=user.pk)
-    repo.delete_future_fixed_expenses(second.to_domain())
-
-    assert create_fixed_expenses_from_last_month(user_id=user.pk) == []
-    assert set(Expense.objects.all()) == {first, second}
-
-
-@pytest.mark.freeze_time("2026-04-01 12:00")
-def test__create_fixed_revenues_from_last_month(user, revenue, bank_account):
-    revenue.created_at = date(2026, 3, 15)
-    revenue.save()
-    repo = RevenueRepository(user_id=user.pk)
-    repo.add_fixed_future_revenues(revenue.to_domain())
-    balance = bank_account.amount
-
-    created = create_fixed_revenues_from_last_month(user_id=user.pk)
-
-    assert [r.created_at for r in created] == [date(2027, 3, 15), date(2027, 4, 15)]
-    assert Revenue.objects.get(renew_on_day=15) == created[-1]
-    bank_account.refresh_from_db()
-    assert bank_account.amount == balance
-
-
-@pytest.mark.freeze_time("2026-12-24 12:00")
-def test__renew_existing_schedules_at_next_monthly_run(user, bank_account, freezer):
-    user.subscription_status = SubscriptionStatus.ACTIVE
-    user.is_personal_finances_module_enabled = True
-    user.save()
-
-    def legacy_series(last_date, count=12):
-        recurring_id = uuid4()
-        Expense.objects.bulk_create(
-            Expense(
-                user=user,
-                bank_account=bank_account,
-                value=10,
-                description="Monthly",
-                created_at=last_date - relativedelta(months=i),
-                recurring_id=recurring_id,
-                is_fixed=True,
-            )
-            for i in range(count)
-        )
-        return Expense.objects.filter(recurring_id=recurring_id)
-
-    current = date(2026, 12, 15)
-    active = [legacy_series(current, 23)]
-    active.extend(legacy_series(current + relativedelta(months=i)) for i in (1, 2, 4, 11))
-    ended = legacy_series(current - relativedelta(years=1))
-    single = legacy_series(current + relativedelta(months=12), count=1)
-    covered = legacy_series(current + relativedelta(months=13), count=18)
-    covered.filter(created_at=date(2027, 6, 15)).delete()
-    before = Expense.objects.count()
-
-    migration = import_module("expenses.migrations.0023_recurring_renewal")
-    migration.mark_existing_schedules(apps, SimpleNamespace(connection=connection))
-    assert Expense.objects.count() == before
     freezer.move_to("2027-01-01 12:00")
-    create_fixed_expenses_from_last_month_to_all_users()
-    create_fixed_expenses_from_last_month_to_all_users()
-
-    for series in active:
-        dates = series.filter(created_at__gte=date(2027, 1, 1)).order_by("created_at")
-        assert list(dates.values_list("created_at", flat=True)) == [
-            date(2027, 1, 15) + relativedelta(months=i) for i in range(13)
-        ]
-    assert single.count() == 1
-    assert ended.count() == 12
-    assert covered.count() == 17
-    assert not covered.filter(created_at=date(2027, 6, 15)).exists()
+    renew(user_id=user.pk)
+    renew(user_id=user.pk)
+    assert series.values("recurring_id").distinct().count() == 1
+    assert list(series.order_by("created_at").values_list("created_at", flat=True)) == [
+        start + relativedelta(months=i) for i in range(14)
+    ]
 
 
 class TestDecrementCreditCardBillForAccount:

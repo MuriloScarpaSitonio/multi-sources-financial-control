@@ -89,9 +89,9 @@ def test__create(client, bank_account, default_revenue_categories_map, perform):
         is_fixed=True,
         category="Outros",
         expanded_category_id=default_revenue_categories_map["Outros"],
-    ).count() == (12 if perform else 1)
+    ).count() == (13 if perform else 1)
     assert Revenue.objects.only("created_at").latest("created_at").created_at == date(
-        year=2021, month=(12 if perform else 1), day=1
+        year=2022 if perform else 2021, month=1, day=1
     )
 
 
@@ -513,7 +513,7 @@ def test__update__is_fixed__false_to_true(client, revenue, bank_account, perform
         recurring_id__isnull=False,
         recurring_id=revenue.recurring_id,
         description=revenue.description,
-    ).values("created_at__month", "created_at__year").distinct().count() == (12 if perform else 1)
+    ).values("created_at__month", "created_at__year").distinct().count() == (13 if perform else 1)
 
 
 @pytest.mark.parametrize("perform", (True, False))

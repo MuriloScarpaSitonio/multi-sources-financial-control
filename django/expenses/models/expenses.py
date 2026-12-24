@@ -42,8 +42,6 @@ class Expense(models.Model):
     source = models.CharField(max_length=100)
     is_fixed = models.BooleanField(default=False)
     recurring_id = models.UUIDField(null=True, blank=True, db_index=True)
-    # Only the last scheduled occurrence carries the intended day (e.g. 31 even in February).
-    renew_on_day = models.PositiveSmallIntegerField(null=True, editable=False)
     installments_id = models.UUIDField(null=True, blank=True, db_index=True)
     installment_number = models.PositiveSmallIntegerField(
         null=True, blank=True, validators=[MinValueValidator(1)]
