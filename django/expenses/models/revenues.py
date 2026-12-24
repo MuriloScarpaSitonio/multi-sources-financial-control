@@ -33,6 +33,8 @@ class Revenue(models.Model):
     created_at = models.DateField(default=serializable_today_function)
     is_fixed = models.BooleanField(default=False)
     recurring_id = models.UUIDField(null=True, blank=True, db_index=True)
+    # Only the last scheduled occurrence carries the intended day (e.g. 31 even in February).
+    renew_on_day = models.PositiveSmallIntegerField(null=True, editable=False)
     category = models.CharField(max_length=100, default="")
     # needed so we can sort by most common
     expanded_category = models.ForeignKey(

@@ -205,6 +205,7 @@ def fixed_expenses_wo_delta(expense):
                 source=expense.source,
                 expanded_source_id=expense.expanded_source_id,
                 is_fixed=True,
+                renew_on_day=expense.created_at.day if i == 11 else None,
                 user=expense.user,
                 recurring_id=expense.recurring_id,
                 bank_account=expense.bank_account,
