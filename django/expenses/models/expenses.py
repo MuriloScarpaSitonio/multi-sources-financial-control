@@ -32,7 +32,28 @@ class ExpenseTag(RelatedTag):
     )
 
 
+class ExpenseMerchantPreference(models.Model):
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    merchant = models.TextField()
+    description = models.CharField(max_length=300, null=True, blank=True)  # noqa: DJ001
+    description_streak = models.PositiveIntegerField(default=0)
+    category = models.ForeignKey(ExpenseCategory, null=True, blank=True, on_delete=models.SET_NULL)
+    category_streak = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=("user", "merchant"), name="unique_user_merchant"),
+            models.CheckConstraint(condition=~models.Q(merchant=""), name="nonempty_merchant"),
+        ]
+
+    def __str__(self) -> str:
+        return f"<ExpenseMerchantPreference ({self.merchant})>"
+
+    __repr__ = __str__
+
+
 class Expense(models.Model):
+    external_id = models.TextField(null=True, blank=True, editable=False)  # noqa: DJ001
     value = models.DecimalField(
         decimal_places=2, max_digits=18, validators=[MinValueValidator(Decimal("0.01"))]
     )
@@ -83,11 +104,14 @@ class Expense(models.Model):
         indexes = [
             # Overview queries combine authenticated user and optional date bounds.
             models.Index(fields=["user", "created_at"]),
-            GinIndex(
-                SearchVector("description", config="simple"), name="expenses_desc_search_gin"
-            ),
+            GinIndex(SearchVector("description", config="simple"), name="expenses_desc_search_gin"),
         ]
         constraints = [
+            models.UniqueConstraint(
+                fields=("bank_account", "external_id"),
+                condition=models.Q(external_id__isnull=False),
+                name="unique_account_external_expense",
+            ),
             models.CheckConstraint(
                 condition=(
                     models.Q(installments_id__isnull=True)

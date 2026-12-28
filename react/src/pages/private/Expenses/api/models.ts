@@ -17,6 +17,7 @@ export type Expense = {
 };
 
 export type BankAccount = {
+  id: number;
   amount: number;
   description: string;
   updated_at: RawDateString;

@@ -6,7 +6,17 @@ import Typography from "@mui/material/Typography";
 
 import { Colors, getColor } from "../../../../design-system";
 
-const FileDropArea = ({ onFiles }: { onFiles: (files: FileList) => void }) => {
+const FileDropArea = ({
+  onFiles,
+  accept = ".xlsx",
+  title = "Arraste os arquivos da B3 aqui ou clique para selecionar",
+  hint = "negociação, posição, movimentação e/ou proventos (.xlsx)",
+}: {
+  onFiles: (files: FileList) => void;
+  accept?: string;
+  title?: string;
+  hint?: string;
+}) => {
   const [dragActive, setDragActive] = useState(false);
 
   return (
@@ -39,7 +49,7 @@ const FileDropArea = ({ onFiles }: { onFiles: (files: FileList) => void }) => {
     >
       <input
         type="file"
-        accept=".xlsx"
+        accept={accept}
         multiple
         hidden
         onChange={(e) => {
@@ -48,11 +58,9 @@ const FileDropArea = ({ onFiles }: { onFiles: (files: FileList) => void }) => {
         }}
       />
       <UploadFileIcon sx={{ fontSize: 48 }} />
-      <Typography variant="body2">
-        Arraste os arquivos da B3 aqui ou clique para selecionar
-      </Typography>
+      <Typography variant="body2">{title}</Typography>
       <Typography variant="caption" color={getColor(Colors.neutral300)}>
-        negociação, posição, movimentação e/ou proventos (.xlsx)
+        {hint}
       </Typography>
     </Box>
   );

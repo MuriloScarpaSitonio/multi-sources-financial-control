@@ -20,6 +20,7 @@ import ListItemIcon from "@mui/material/ListItemIcon";
 import Stack from "@mui/material/Stack";
 import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
+import UploadFileIcon from "@mui/icons-material/UploadFile";
 import AddIcon from "@mui/icons-material/Add";
 import FilterListIcon from "@mui/icons-material/FilterList";
 import MoreVertIcon from "@mui/icons-material/MoreVert";
@@ -53,6 +54,7 @@ import {
   expensesSearchFilterConfig,
 } from "../../filterConfig";
 import { SearchBar } from "../../../components";
+import ImportInter from "../../ImportInter";
 import ExpenseDrawer from "../ExpenseDrawer";
 
 const TopToolBarExtraActionsMenu = ({
@@ -65,6 +67,7 @@ const TopToolBarExtraActionsMenu = ({
   const [anchorEl, setAnchorEl] = useState<null | HTMLElement>(null);
   const [openDrawer, setOpenDrawer] = useState(false);
 
+  const [importOpen, setImportOpen] = useState(false);
   const onClose = () => setAnchorEl(null);
   return (
     <>
@@ -90,6 +93,17 @@ const TopToolBarExtraActionsMenu = ({
             Pesquisar todas as despesas
           </MenuItem>
         )}
+        <MenuItem
+          onClick={() => {
+            onClose();
+            setImportOpen(true);
+          }}
+        >
+          <ListItemIcon>
+            <UploadFileIcon fontSize="small" />
+          </ListItemIcon>
+          Importar do Inter
+        </MenuItem>
         <ManageRelatedEntitiesMenuItem
           onClick={() => {
             setOpenDrawer(true);
@@ -100,6 +114,7 @@ const TopToolBarExtraActionsMenu = ({
         <ToggleDensityMenuItem table={table} />
         <ToggleFullScreenMenuItem table={table} />
       </Menu>
+      {importOpen && <ImportInter onClose={() => setImportOpen(false)} />}
       <ManageRelatedEntitiesDrawer
         open={openDrawer}
         onClose={() => setOpenDrawer(false)}

@@ -91,7 +91,9 @@ const B3ImportDrawer = ({
   // (assume the user wants them all); they can still uncheck before running.
   useEffect(() => {
     setSelectedOps(
-      OPERATIONS.map(({ op }) => op).filter((op) => isOperationEnabled(op, files)),
+      OPERATIONS.map(({ op }) => op).filter((op) =>
+        isOperationEnabled(op, files),
+      ),
     );
   }, [files]);
 
@@ -226,8 +228,17 @@ const B3ImportDrawer = ({
           <CloseIcon />
         </IconButton>
       </DialogTitle>
-      <DialogContent dividers>
-        <Stepper activeStep={activeStep} sx={{ mb: 3 }}>
+      <DialogContent
+        dividers
+        sx={activeStep === 0 ? { px: { xs: 1, md: 3 } } : undefined}
+      >
+        <Stepper
+          activeStep={activeStep}
+          sx={{
+            mb: 3,
+            ...(activeStep === 0 && { maxWidth: 1400, mx: "auto" }),
+          }}
+        >
           {STEPS.map((label) => (
             <Step key={label}>
               <StepLabel>{label}</StepLabel>
@@ -236,42 +247,7 @@ const B3ImportDrawer = ({
         </Stepper>
 
         {activeStep === 0 && (
-          <Stack spacing={3}>
-            <Stack spacing={1.5}>
-              <FileDropArea onFiles={handleFiles} />
-              {SLOT_LABELS.map(({ slot, label }) => {
-                const file = files[slot];
-                return file ? (
-                  <Stack
-                    key={slot}
-                    direction="row"
-                    spacing={1}
-                    alignItems="center"
-                  >
-                    <Typography variant="caption" sx={{ minWidth: 96 }}>
-                      {label}
-                    </Typography>
-                    <Typography variant="body2" noWrap sx={{ flex: 1 }}>
-                      {file.name}
-                    </Typography>
-                    <IconButton
-                      size="small"
-                      onClick={() => clearSlot(slot)}
-                      aria-label={`Remover ${label}`}
-                    >
-                      <CloseIcon fontSize="small" />
-                    </IconButton>
-                  </Stack>
-                ) : null;
-              })}
-              {unrecognized.length > 0 && (
-                <Typography variant="caption" color={getColor(Colors.danger200)}>
-                  Não reconhecido: {unrecognized.join(", ")}. Esperado
-                  negociacao-*.xlsx, posicao-*.xlsx, movimentacao-*.xlsx
-                </Typography>
-              )}
-            </Stack>
-
+          <Stack spacing={2} maxWidth={850} mx="auto">
             <Stack spacing={1}>
               <Typography variant="subtitle2">
                 O que você deseja importar?
@@ -300,6 +276,41 @@ const B3ImportDrawer = ({
                   );
                 })}
               </Stack>
+            </Stack>
+
+            <Stack spacing={2}>
+              <FileDropArea onFiles={handleFiles} />
+              {SLOT_LABELS.map(({ slot, label }) => {
+                const file = files[slot];
+                return file ? (
+                  <Stack
+                    key={slot}
+                    direction="row"
+                    spacing={2}
+                    alignItems="center"
+                  >
+                    <Typography variant="caption">{label}</Typography>
+                    <Typography variant="body2" noWrap sx={{ flex: 1 }}>
+                      {file.name}
+                    </Typography>
+                    <IconButton
+                      onClick={() => clearSlot(slot)}
+                      aria-label={`Remover ${label}`}
+                    >
+                      <CloseIcon />
+                    </IconButton>
+                  </Stack>
+                ) : null;
+              })}
+              {unrecognized.length > 0 && (
+                <Typography
+                  variant="caption"
+                  color={getColor(Colors.danger200)}
+                >
+                  Não reconhecido: {unrecognized.join(", ")}. Esperado
+                  negociacao-*.xlsx, posicao-*.xlsx, movimentacao-*.xlsx
+                </Typography>
+              )}
             </Stack>
 
             {(needsWorkbookDt || showCreateMissing) && (
