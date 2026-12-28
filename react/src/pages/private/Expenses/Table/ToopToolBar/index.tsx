@@ -20,6 +20,7 @@ import ListItemIcon from "@mui/material/ListItemIcon";
 import Stack from "@mui/material/Stack";
 import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
+import UploadFileIcon from "@mui/icons-material/UploadFile";
 import AddIcon from "@mui/icons-material/Add";
 import FilterListIcon from "@mui/icons-material/FilterList";
 import MoreVertIcon from "@mui/icons-material/MoreVert";
@@ -53,6 +54,7 @@ import {
   expensesSearchFilterConfig,
 } from "../../filterConfig";
 import { SearchBar } from "../../../components";
+import ImportInter from "../../ImportInter";
 import ExpenseDrawer from "../ExpenseDrawer";
 
 const TopToolBarExtraActionsMenu = ({
@@ -137,6 +139,7 @@ const TopToolBar = ({
 }) => {
   const [anchorEl, setAnchorEl] = useState<null | HTMLElement>(null);
   const [openDrawer, setOpenDrawer] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
 
   return (
     <>
@@ -189,6 +192,14 @@ const TopToolBar = ({
             </Button>
             <Button
               variant="neutral"
+              startIcon={<UploadFileIcon />}
+              size="large"
+              onClick={() => setImportOpen(true)}
+            >
+              Importar do Inter
+            </Button>
+            <Button
+              variant="neutral"
               startIcon={<FilterListIcon />}
               onClick={(e) => setAnchorEl(e.currentTarget)}
             >
@@ -227,6 +238,7 @@ const TopToolBar = ({
         setFilters={setFilters}
         searchDateControls={searchDateControls}
       />
+      {importOpen && <ImportInter onClose={() => setImportOpen(false)} />}
       <ExpenseDrawer open={openDrawer} onClose={() => setOpenDrawer(false)} />
     </>
   );

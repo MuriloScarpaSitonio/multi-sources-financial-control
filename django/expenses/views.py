@@ -16,6 +16,7 @@ from rest_framework.mixins import (
     ListModelMixin,
     UpdateModelMixin,
 )
+from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.response import Response
 from rest_framework.status import HTTP_200_OK, HTTP_204_NO_CONTENT
 from rest_framework.utils.serializer_helpers import ReturnList
@@ -32,6 +33,7 @@ from .choices import ExpenseReportType
 from .domain import commands, events
 from .domain.exceptions import OnlyUpdateFixedRevenueDateWithinMonthException
 from .domain.models import Revenue as RevenueDomainModel
+from .integrations.inter.service import import_inter
 from .managers import ExpenseQueryset, RevenueQueryset
 from .models import (
     BankAccount,
@@ -130,6 +132,10 @@ class ExpenseViewSet(_PersonalFinanceViewSet):
     filterset_class = filters.ExpenseFilterSet
     historic_filterset_class = filters.ExpenseHistoricFilterSet
     serializer_class = serializers.ExpenseSerializer
+
+    @action(methods=("POST",), detail=False, parser_classes=(MultiPartParser, FormParser))
+    def inter_import(self, request: Request) -> Response:
+        return Response(import_inter(request))
 
     def get_queryset(self) -> ExpenseQueryset[Expense]:
         return (
@@ -457,8 +463,7 @@ class _ExpenseRelatedEntityViewSet(
             data=request.GET, queryset=self.get_related_queryset()
         )
         entity = (
-            filterset.qs
-            .most_common(self.expense_field)
+            filterset.qs.most_common(self.expense_field)
             .as_related_entities(self.expense_field)
             .first()
         )

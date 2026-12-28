@@ -115,6 +115,7 @@ class ExpenseSerializer(serializers.ModelSerializer):
                 source=source,
                 installments_qty=validated_data.pop("installments") or 1,
                 extra_data={
+                    "external_id": self.context.get("inter_external_id"),
                     "expanded_category_id": expanded_category_id,
                     "expanded_source_id": expanded_source_id,
                     "bank_account_id": bank_account_id,
@@ -328,6 +329,7 @@ class BankAccountSerializer(serializers.ModelSerializer):
     class Meta:
         model = BankAccount
         fields = (
+            "id",
             "amount",
             "description",
             "updated_at",

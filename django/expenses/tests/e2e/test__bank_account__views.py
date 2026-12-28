@@ -75,6 +75,7 @@ class TestList:
 
         result = response_json["results"][0]
         assert result == {
+            "id": bank_account.id,
             "amount": convert_and_quantitize(bank_account.amount),
             "description": bank_account.description,
             "is_active": True,

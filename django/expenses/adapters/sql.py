@@ -182,10 +182,12 @@ class ExpenseRepository(AbstractExpenseRepository):
         created_at = data.pop("created_at")
         extra_data = data.pop("extra_data")
         tags = data.pop("tags")
+        external_id: str | None = extra_data.pop("external_id", None)
         expenses = Expense.objects.bulk_create(
             objs=(
                 Expense(
                     user_id=self.user_id,
+                    external_id=external_id if i == 0 else None,
                     created_at=created_at + relativedelta(months=i),
                     installments_qty=installments,
                     installment_number=i + 1,
