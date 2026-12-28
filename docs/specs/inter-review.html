@@ -1,0 +1,1024 @@
+<!doctype html>
+<html lang="pt-BR">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'none'"
+  />
+  <title>Inter · Revisão de despesas · Protótipo</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #2a2c33;
+      --panel: #33353e;
+      --ink: #fff;
+      --dim: #adadb1;
+      --line: #484a53;
+      --green: #6ccc88;
+      --mint: #b3e7bf;
+      --alert: #eda3a4;
+      --deep: #1d1e23;
+    }
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font:
+        14px/1.5 Roboto,
+        system-ui,
+        sans-serif;
+      font-variant-numeric: tabular-nums;
+    }
+    header,
+    footer {
+      background: var(--bg);
+      border-bottom: 1px solid var(--line);
+    }
+    .wrap {
+      width: min(1340px, 94%);
+      margin: auto;
+    }
+    .bar,
+    .tools,
+    .amount,
+    nav,
+    footer .wrap {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .bar,
+    footer .wrap {
+      padding: 18px 0;
+      justify-content: space-between;
+    }
+    h1,
+    h2,
+    p {
+      margin: 0;
+    }
+    h1 {
+      font-size: 21px;
+      font-weight: 550;
+    }
+    h2 {
+      font-size: 22px;
+      margin: 4px 0;
+    }
+    small,
+    .sub {
+      font-size: 12px;
+      color: var(--dim);
+    }
+    .tag {
+      border: 1px solid var(--line);
+      color: #d9d9d9;
+      border-radius: 16px;
+      padding: 3px 10px;
+      font-size: 12px;
+    }
+    main {
+      min-height: calc(100dvh - 166px);
+      padding: 22px 0 32px;
+    }
+    .steps {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      color: var(--dim);
+      margin-bottom: 22px;
+    }
+    .steps b {
+      display: grid;
+      place-items: center;
+      background: var(--mint);
+      border-radius: 50%;
+      color: var(--deep);
+      width: 23px;
+      height: 23px;
+    }
+    .steps hr {
+      flex: 1;
+      border: 0;
+      border-top: 1px solid var(--line);
+    }
+    .steps strong {
+      font-weight: 550;
+      color: white;
+    }
+    button,
+    input,
+    select {
+      font: inherit;
+      color: inherit;
+      min-height: 34px;
+    }
+    button {
+      background: transparent;
+      border: 1px solid transparent;
+      color: var(--mint);
+      cursor: pointer;
+      border-radius: 5px;
+      padding: 5px 10px;
+      font-weight: 550;
+    }
+    button:hover {
+      background: var(--panel);
+    }
+    button:focus-visible,
+    input:focus,
+    select:focus {
+      outline: 2px solid var(--mint);
+      outline-offset: 2px;
+    }
+    button:disabled {
+      opacity: 0.45;
+      cursor: default;
+    }
+    .primary {
+      background: var(--green);
+      color: var(--deep);
+      padding: 10px 20px;
+    }
+    .primary:hover {
+      background: #4eb971;
+    }
+    .primary:disabled {
+      background: var(--line);
+      color: white;
+    }
+    nav {
+      gap: 4px;
+    }
+    nav button {
+      border: 1px solid var(--line);
+      border-radius: 18px;
+      color: #d9d9d9;
+      font-size: 13px;
+      padding: 5px 13px;
+    }
+    nav [aria-pressed="true"] {
+      background: var(--mint);
+      border-color: var(--mint);
+      color: var(--deep);
+    }
+    .tools {
+      justify-content: space-between;
+      margin-bottom: 18px;
+    }
+    input,
+    select {
+      min-width: 0;
+      max-width: 100%;
+      background: transparent;
+      border: 0;
+      border-bottom: 1px solid #6c6c70;
+      padding: 5px 1px;
+      border-radius: 0;
+    }
+    select option {
+      background: var(--panel);
+    }
+    input:focus,
+    select:focus {
+      border-color: var(--mint);
+    }
+    .grid {
+      display: grid;
+      grid-template-columns:
+        minmax(155px, 1.35fr) minmax(133px, 1fr) minmax(143px, 1fr)
+        minmax(272px, 1.42fr) 42px;
+      gap: 22px;
+      align-items: start;
+      padding: 17px 14px;
+      border-bottom: 1px solid var(--line);
+    }
+    .head {
+      padding-block: 11px;
+      background: var(--panel);
+      border-radius: 6px 6px 0 0;
+      color: #d9d9d9;
+      font-weight: 550;
+      font-size: 12px;
+    }
+    .src {
+      font-size: 13px;
+      overflow-wrap: anywhere;
+    }
+    .src small,
+    .field small {
+      display: block;
+      margin: 4px 0;
+    }
+    .field input,
+    .field select {
+      width: 100%;
+    }
+    .field small:empty {
+      display: none;
+    }
+    .warning {
+      color: var(--alert);
+    }
+    .field .warn {
+      border-color: var(--alert);
+    }
+    .field small.warning {
+      color: var(--alert);
+    }
+    .amount {
+      gap: 7px;
+      align-items: center;
+    }
+    .amount-field {
+      display: flex;
+      align-items: center;
+      min-width: 0;
+      gap: 5px;
+      border-bottom: 1px solid #6c6c70;
+    }
+    .amount-field:focus-within {
+      border-color: var(--mint);
+    }
+    .amount-field input {
+      border: 0;
+      outline: none;
+      width: 83px;
+      text-align: right;
+    }
+    .amount b {
+      font-weight: 500;
+    }
+    .amount-field [data-do="calc"],
+    .amount [data-do="undo"] {
+      display: grid;
+      place-items: center;
+      width: 32px;
+      height: 32px;
+      padding: 0;
+      border: 0;
+      color: var(--dim);
+      font-size: 20px;
+    }
+    .amount-field button[data-do="calc"]:hover,
+    .amount button[data-do="undo"]:hover,
+    .amount-field [aria-expanded="true"] {
+      color: var(--mint);
+      background: var(--panel);
+    }
+    #calculator {
+      position: fixed;
+      z-index: 3;
+      padding: 12px;
+      width: min(244px, calc(100vw - 16px));
+      max-height: calc(100dvh - 16px);
+      overflow: auto;
+      background: var(--bg);
+      border: 1px solid #6c6c70;
+      border-radius: 6px;
+      box-shadow: 0 8px 24px #0006;
+    }
+    #calculator label {
+      font-size: 12px;
+      color: var(--mint);
+    }
+    #expression {
+      width: 100%;
+      font-size: 17px;
+    }
+    #keys {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 5px;
+      margin: 12px 0 6px;
+    }
+    #keys button {
+      color: var(--ink);
+      background: #6c6c70;
+      font-size: 16px;
+    }
+    #keys button:hover {
+      background: var(--panel);
+    }
+    .calc-bottom {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      overflow-wrap: anywhere;
+    }
+    .inline {
+      padding: 2px 0;
+      min-height: 25px;
+      font-size: 12px;
+      text-align: left;
+    }
+    .action {
+      justify-self: end;
+    }
+    .skip {
+      display: grid;
+      place-items: center;
+      width: 36px;
+      height: 36px;
+      padding: 0;
+      color: var(--dim);
+    }
+    .skip:hover,
+    .skip:focus-visible {
+      color: var(--alert);
+    }
+    .muted {
+      color: var(--dim);
+    }
+    .sub {
+      margin-top: 4px;
+    }
+    footer {
+      position: sticky;
+      bottom: 0;
+      border-top: 1px solid var(--line);
+      box-shadow: 0 -4px 18px #0002;
+    }
+    footer strong {
+      font-size: 16px;
+      font-weight: 550;
+    }
+    .summary {
+      padding: 32px 0;
+      max-width: 540px;
+      margin: 4vh auto;
+    }
+    .summary p {
+      color: #d9d9d9;
+      margin: 15px 0;
+    }
+    .summary div {
+      padding: 11px 0;
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      border-bottom: 1px solid var(--line);
+    }
+    .summary button {
+      margin-top: 24px;
+    }
+    .grid > * {
+      min-width: 0;
+    }
+    [hidden] {
+      display: none !important;
+    }
+    @media (max-width: 1020px) {
+      .grid {
+        grid-template-columns: 1.15fr 1fr 1fr;
+        gap: 10px 24px;
+      }
+      .head {
+        display: none;
+      }
+      .value {
+        grid-column: 2/4;
+        grid-row: 2;
+      }
+      .action {
+        grid-row: 2;
+        grid-column: 1;
+      }
+      article {
+        border-top: 1px solid var(--line);
+      }
+      .grid {
+        border-bottom: none;
+        padding: 16px 3px;
+      }
+      .field:before,
+      .value:before {
+        content: attr(data-label);
+        color: var(--dim);
+        font-size: 12px;
+        display: block;
+      }
+    }
+    @media (max-width: 640px) {
+      .wrap {
+        width: 92%;
+      }
+      .grid {
+        grid-template-columns: 1fr 1fr;
+        gap: 12px;
+      }
+      .src {
+        grid-column: 1/3;
+        grid-row: 1;
+        padding-right: 80px;
+      }
+      .action {
+        grid-column: 2;
+        grid-row: 1;
+        text-align: right;
+        justify-self: end;
+      }
+      .value {
+        grid-row: 3;
+        grid-column: 1/3;
+      }
+      .field {
+        grid-row: 2;
+      }
+      footer .wrap {
+        padding: 10px 0;
+      }
+      .tools {
+        gap: 12px;
+      }
+      .steps {
+        margin-bottom: 14px;
+      }
+      .bar {
+        padding: 10px 0;
+      }
+      h1 {
+        font-size: 18px;
+      }
+      main {
+        padding: 12px 0;
+      }
+      .primary {
+        padding: 9px 12px;
+      }
+    }
+  </style>
+  <header>
+    <div class="wrap bar">
+      <h1>Importar despesas do Inter</h1>
+      <span class="tag">Protótipo · dados fictícios</span>
+    </div>
+  </header>
+  <main class="wrap">
+    <section id="review">
+      <div class="steps">
+        <b>✓</b>Configurar
+        <hr />
+        <b>2</b><strong>Revisar despesas</strong>
+      </div>
+      <div class="tools">
+        <nav id="filters" aria-label="Filtrar lançamentos"></nav>
+        <select id="file" aria-label="Arquivo">
+          <option value="">Todos os arquivos</option>
+          <option>Fatura</option>
+          <option>Extrato</option>
+        </select>
+      </div>
+      <div class="head grid">
+        <span>Lançamento no Inter</span><span>Descrição</span
+        ><span>Categoria</span><span>Valor</span>
+      </div>
+      <div id="rows"></div>
+      <p class="sub" id="note"></p>
+    </section>
+    <section id="result" class="summary" hidden></section>
+  </main>
+  <footer>
+    <div class="wrap">
+      <div id="totals" aria-live="polite"></div>
+      <div class="controls-footer">
+        <button id="reset">Reiniciar</button>
+        <button class="primary" id="apply">Simular aplicação</button>
+      </div>
+    </div>
+  </footer>
+  <section id="calculator" role="dialog" aria-label="Calculadora" hidden>
+    <label for="expression">Cálculo</label>
+    <input id="expression" autocomplete="off" placeholder="12,50 + 3" />
+    <div id="keys"></div>
+    <div class="calc-bottom">
+      <button id="clear">Limpar</button>
+      <output id="answer" for="expression"></output>
+    </div>
+  </section>
+  <script>
+    const $ = (s) => document.querySelector(s);
+    const money = (n) =>
+      (n / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+    const decimal = (n) => (n / 100).toFixed(2).replace(".", ",");
+    const esc = (v) =>
+      String(v)
+        .replaceAll("&", "&amp;")
+        .replaceAll("<", "&lt;")
+        .replaceAll(">", "&gt;")
+        .replaceAll('"', "&quot;");
+    const categories = [
+      "Alimentação",
+      "Casa",
+      "Educação",
+      "Lazer",
+      "Outros",
+      "Supermercado",
+      "Transporte",
+    ];
+    const sample = [
+      ["21/04", "POSTO EXEMPLO", "Combustível", "Transporte", 8600],
+      ["20/04", "LIVRARIA EXEMPLO", "Livros", "Educação", 4800, 3],
+      [
+        "19/04",
+        "CAFÉ EXEMPLO",
+        "Lanche",
+        "Alimentação",
+        1830,
+        1,
+        "Fatura",
+        "name",
+      ],
+      [
+        "18/04",
+        "PAPELARIA EXEMPLO",
+        "Papelaria",
+        "",
+        3250,
+        1,
+        "Extrato",
+        "category",
+      ],
+      ["17/04", "MERCADO EXEMPLO", "Mercado", "Supermercado", 6720],
+      ["16/04", "MERCADO EXEMPLO", "Mercado", "Supermercado", 2310],
+      [
+        "15/04",
+        "PIX ENVIADO · OFICINA EXEMPLO",
+        "Conserto",
+        "Casa",
+        7800,
+        1,
+        "Extrato",
+      ],
+      [
+        "14/04",
+        "MÓVEIS EXEMPLO",
+        "Cadeira",
+        "Casa",
+        5600,
+        1,
+        "Fatura",
+        "",
+        "Parcela 2/4",
+        true,
+      ],
+      [
+        "13/04",
+        "PAGAMENTO DE FATURA",
+        "",
+        "",
+        43800,
+        1,
+        "Extrato",
+        "",
+        "Pagamento da fatura",
+      ],
+      ["12/04", "PIX RECEBIDO", "", "", 3700, 1, "Extrato", "", "Entrada"],
+      [
+        "11/04",
+        "PADARIA EXEMPLO",
+        "",
+        "",
+        1520,
+        1,
+        "Fatura",
+        "",
+        "Já cadastrado",
+      ],
+    ];
+
+    let rows, tab;
+    function reset() {
+      rows = sample.map(
+        (
+          [
+            day,
+            merchant,
+            name,
+            category,
+            original,
+            count = 1,
+            file = "Fatura",
+            warn = "",
+            reason = "",
+            later = false,
+          ],
+          id,
+        ) => ({
+          id,
+          day,
+          merchant,
+          name,
+          category,
+          original,
+          count,
+          file,
+          warn,
+          reason,
+          later,
+          editable: !reason || later,
+          included: !reason,
+          value: original,
+          expression: decimal(original),
+        }),
+      );
+      tab = "included";
+      $("#file").value = "";
+      $("#review").hidden = false;
+      $("#result").hidden = true;
+      $("footer").hidden = false;
+      render();
+    }
+    const invalid = (r) => !r.name.trim() || !r.category || !r.value;
+    const filters = {
+      included: ["Despesas", (r) => r.included],
+      review: ["Revisar", (r) => r.included && (r.warn || invalid(r))],
+      out: ["Ignoradas", (r) => !r.included],
+    };
+    const fileMatch = (r) => !$("#file").value || r.file === $("#file").value;
+    const btn = (key, text, css = "") =>
+      '<button class="' + css + '" data-do="' + key + '">' + text + "</button>";
+    function totals() {
+      const batch = rows.filter((r) => r.included);
+      return {
+        num: batch.length,
+        bad: batch.filter(invalid).length,
+        sum: batch.reduce((s, r) => s + r.value, 0),
+        extra: batch.reduce((s, r) => s + r.count - 1, 0),
+        future: batch.reduce((s, r) => s + (r.count - 1) * r.value, 0),
+      };
+    }
+    function summary() {
+      const t = totals();
+      $("#filters").innerHTML = Object.entries(filters)
+        .map(
+          ([key, [label, fn]]) =>
+            '<button data-tab="' +
+            key +
+            '" aria-pressed="' +
+            (tab === key) +
+            '">' +
+            label +
+            " · " +
+            rows.filter((r) => fileMatch(r) && fn(r)).length +
+            "</button>",
+        )
+        .join("");
+      $("#totals").innerHTML =
+        "<strong>" +
+        t.num +
+        (t.num === 1 ? " despesa" : " despesas") +
+        " · " +
+        money(t.sum) +
+        '</strong><div class="sub">' +
+        t.extra +
+        " parcelas futuras · " +
+        money(t.future) +
+        "</div>";
+      $("#apply").disabled = !!t.bad || !t.num;
+    }
+    function schedule(r) {
+      if (!r.value)
+        return '<span class="warning">Informe um valor positivo</span>';
+      if (r.count > 1)
+        return (
+          r.count +
+          " × " +
+          money(r.value) +
+          " · total " +
+          money(r.count * r.value)
+        );
+      if (r.later) return "Somente esta parcela";
+      return /[+*/÷×-]/.test(r.expression) ? "= " + money(r.value) : "";
+    }
+    function copies(r, k) {
+      const n = rows.filter(
+        (a) => a.included && a.merchant === r.merchant && a[k] !== r[k],
+      ).length;
+      return n && r[k].trim()
+        ? btn(
+            "copy-" + k,
+            "Aplicar " + (k === "name" ? "nome" : "categoria") + " a mais " + n,
+            "inline",
+          )
+        : "";
+    }
+    function row(r) {
+      const src =
+        '<div class="src">' +
+        esc(r.merchant) +
+        "<small>" +
+        r.day +
+        " · " +
+        r.file +
+        (r.count > 1 ? " · 1/" + r.count : "") +
+        (r.later ? " · " + r.reason : "") +
+        "</small>" +
+        money(r.original) +
+        "</div>";
+      if (!r.included)
+        return (
+          src +
+          '<div class="muted">' +
+          (r.later ? "Parcela posterior" : r.reason || "Ignorada") +
+          '</div><div class="action" style="grid-column:-2">' +
+          (r.editable ? btn("include", "Incluir") : "") +
+          "</div>"
+        );
+      const field = (k, title, input) =>
+        '<div class="field" data-label="' +
+        title +
+        '">' +
+        input +
+        '<small class="warning" data-warn="' +
+        k +
+        '">' +
+        (!r[k].trim()
+          ? "Obrigatório"
+          : r.warn === k
+            ? "Revisar sugestão"
+            : "") +
+        '</small><div data-copy="' +
+        k +
+        '">' +
+        copies(r, k) +
+        "</div></div>";
+      return (
+        src +
+        field(
+          "name",
+          "Descrição",
+          '<input aria-label="Descrição" data-key="name" maxlength="300" class="' +
+            (r.warn === "name" ? "warn" : "") +
+            '" value="' +
+            esc(r.name) +
+            '">',
+        ) +
+        field(
+          "category",
+          "Categoria",
+          '<select aria-label="Categoria" data-key="category" class="' +
+            (!r.category ? "warn" : "") +
+            '"><option value="">Escolha…</option>' +
+            categories
+              .map(
+                (c) =>
+                  "<option " +
+                  (c === r.category ? "selected" : "") +
+                  ">" +
+                  c +
+                  "</option>",
+              )
+              .join("") +
+            "</select>",
+        ) +
+        '<div data-label="Valor" class="value"><div class="amount"><div class="amount-field"><b>R$</b><input aria-label="Valor ou cálculo" title="Digite um valor ou cálculo, por exemplo 120 - 15" data-key="value" value="' +
+        esc(r.expression) +
+        '">' +
+        '<button data-do="calc" aria-label="Abrir calculadora" title="Abrir calculadora" aria-haspopup="dialog" aria-controls="calculator" aria-expanded="false">' +
+        '<svg aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="4" y="2.5" width="16" height="19" rx="2"/><path d="M7 7h10M7 11h2m2 0h2m2 0h2M7 14.5h2m2 0h2m3-1v5M7 18h2m2 0h2"/></svg></button>' +
+        "</div>" +
+        '<button data-do="undo"' +
+        (r.value === r.original ? " hidden" : "") +
+        ' aria-label="Restaurar valor original" title="Restaurar valor original">↺</button>' +
+        '</div><div class="sub" data-schedule>' +
+        schedule(r) +
+        '</div></div><div class="action">' +
+        '<button class="skip" data-do="skip" aria-label="Ignorar" title="Ignorar">' +
+        '<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.8"><path d="M5 5l14 14M19 5L5 19"/></svg></button>' +
+        "</div>"
+      );
+    }
+    function render() {
+      const list = rows.filter((r) => fileMatch(r) && filters[tab][1](r));
+      $("#rows").innerHTML =
+        list
+          .map(
+            (r) =>
+              '<article class="grid" data-id="' +
+              r.id +
+              '" aria-label="' +
+              esc(r.merchant) +
+              '">' +
+              row(r) +
+              "</article>",
+          )
+          .join("") ||
+        '<p style="padding:24px 0">Nenhum lançamento neste filtro.</p>';
+      $("#note").textContent =
+        tab === "out"
+          ? "Pagamentos de fatura, entradas e despesas já cadastradas aparecem em Ignoradas."
+          : "A calculadora atualiza o valor automaticamente.";
+      summary();
+    }
+    function cents(s) {
+      const x = s
+        .replace(/\s/g, "")
+        .replace(/\b\d{1,3}(?:\.\d{3})+(?=,|$|[+*/÷×−-])/g, (n) =>
+          n.replaceAll(".", ""),
+        )
+        .replaceAll(",", ".")
+        .replaceAll("−", "-")
+        .replaceAll("÷", "/")
+        .replaceAll("×", "*");
+      if (!/^\d+(?:\.\d+)?(?:[+*/-]\d+(?:\.\d+)?)*$/.test(x)) return 0;
+      const tokens = x.split(/([+*/-])/),
+        terms = [Number(tokens.shift())];
+      for (let i = 0; i < tokens.length; i += 2) {
+        const n = Number(tokens[i + 1]),
+          op = tokens[i];
+        if (op === "*") terms[terms.length - 1] *= n;
+        else if (op === "/") terms[terms.length - 1] /= n;
+        else terms.push(op === "+" ? n : -n);
+      }
+      const v = Math.round((terms.reduce((a, b) => a + b, 0) + 1e-9) * 100);
+      return Number.isSafeInteger(v) && v > 0 ? v : 0;
+    }
+    const calculator = $("#calculator"),
+      expression = $("#expression");
+    let anchor = null;
+    function positionCalculator() {
+      if (!anchor) return;
+      const box = anchor.getBoundingClientRect();
+      const { offsetWidth: width, offsetHeight: height } = calculator;
+      const top =
+        box.bottom + height + 14 <= innerHeight
+          ? box.bottom + 6
+          : box.top - height - 6;
+      calculator.style.left =
+        Math.max(8, Math.min(box.right - width, innerWidth - width - 8)) + "px";
+      calculator.style.top =
+        Math.max(8, Math.min(top, innerHeight - height - 8)) + "px";
+    }
+    function closeCalculator(returnFocus = false) {
+      if (!anchor) return;
+      anchor.setAttribute("aria-expanded", "false");
+      const button = anchor;
+      anchor = null;
+      calculator.hidden = true;
+      if (returnFocus) button.focus({ preventScroll: true });
+    }
+    function openCalculator(button, row) {
+      if (anchor === button) return closeCalculator(true);
+      closeCalculator();
+      anchor = button;
+      anchor.setAttribute("aria-expanded", "true");
+      expression.value = row.value ? decimal(row.value) : "";
+      $("#answer").textContent = row.value ? money(row.value) : "";
+      calculator.hidden = false;
+      positionCalculator();
+      expression.focus({ preventScroll: true });
+      expression.setSelectionRange(
+        expression.value.length,
+        expression.value.length,
+      );
+    }
+    function calculate() {
+      const value = cents(expression.value);
+      $("#answer").textContent = value ? money(value) : "";
+      if (!anchor || (!value && expression.value.trim())) return;
+      const input = anchor.closest("article").querySelector("[data-key=value]");
+      input.value = value ? decimal(value) : "";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+    expression.oninput = calculate;
+    expression.onkeydown = (e) => {
+      if (e.key === "Enter" || e.key === "=") {
+        e.preventDefault();
+        if (cents(expression.value)) closeCalculator(true);
+      }
+    };
+    for (const key of "789÷456×123−,0⌫+") {
+      const button = document.createElement("button");
+      button.textContent = key;
+      if (key === "⌫")
+        button.setAttribute("aria-label", "Apagar último caractere");
+      button.onclick = () => {
+        const start = expression.selectionStart,
+          end = expression.selectionEnd;
+        const erase = key === "⌫";
+        expression.setRangeText(
+          erase ? "" : key,
+          erase && start === end ? Math.max(0, start - 1) : start,
+          end,
+          "end",
+        );
+        calculate();
+        expression.focus({ preventScroll: true });
+      };
+      $("#keys").append(button);
+    }
+    $("#clear").onclick = () => {
+      expression.value = "";
+      calculate();
+      expression.focus({ preventScroll: true });
+    };
+    function dismissOutside(e) {
+      if (
+        anchor &&
+        !anchor.contains(e.target) &&
+        !calculator.contains(e.target)
+      )
+        closeCalculator();
+    }
+    document.addEventListener("pointerdown", dismissOutside);
+    document.addEventListener("focusin", dismissOutside);
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") closeCalculator(true);
+    });
+    window.addEventListener("resize", positionCalculator);
+    window.addEventListener("scroll", positionCalculator);
+    $("#rows").oninput = (e) => {
+      const el = e.target,
+        a = el.closest("article"),
+        r = rows[a.dataset.id],
+        key = el.dataset.key;
+      if (key === "value") {
+        r.expression = el.value;
+        r.value = cents(r.expression);
+      } else {
+        r[key] = el.value;
+        if (r.warn === key) r.warn = "";
+        el.classList.toggle("warn", !r[key].trim());
+        a.querySelector("[data-warn=" + key + "]").textContent = r[key].trim()
+          ? ""
+          : "Obrigatório";
+        a.querySelector("[data-copy=" + key + "]").innerHTML = copies(r, key);
+      }
+      a.querySelector("[data-schedule]").innerHTML = schedule(r);
+      a.querySelector("[data-do=undo]").hidden = r.value === r.original;
+      summary();
+    };
+    $("#rows").onclick = (e) => {
+      const b = e.target.closest("button");
+      if (!b) return;
+      const a = b.closest("article"),
+        r = rows[a.dataset.id],
+        op = b.dataset.do;
+      if (op === "include" || op === "skip") {
+        r.included = op === "include";
+        render();
+        return;
+      }
+      if (op.startsWith("copy-")) {
+        const k = op.slice(5);
+        for (const other of rows)
+          if (other.included && other.merchant === r.merchant) {
+            other[k] = r[k];
+            if (other.warn === k) other.warn = "";
+          }
+        render();
+        return;
+      }
+      if (op === "calc") {
+        openCalculator(b, r);
+        return;
+      }
+      r.value = r.original;
+      r.expression = decimal(r.value);
+      a.innerHTML = row(r);
+      summary();
+    };
+    $("#file").onchange = render;
+    $("#filters").onclick = (e) => {
+      if (e.target.dataset.tab) {
+        tab = e.target.dataset.tab;
+        render();
+      }
+    };
+    $("#reset").onclick = reset;
+    $("#apply").onclick = () => {
+      const t = totals();
+      $("#review").hidden = true;
+      $("footer").hidden = true;
+      $("#result").hidden = false;
+      $("#result").innerHTML =
+        "<h2>Resultado da simulação</h2><p>Nenhuma alteração foi salva.</p><div>" +
+        t.num +
+        (t.num === 1 ? " despesa" : " despesas") +
+        "<strong>" +
+        money(t.sum) +
+        "</strong></div><div>" +
+        t.extra +
+        " parcelas futuras<strong>" +
+        money(t.future) +
+        "</strong></div><div>Total de registros<strong>" +
+        (t.num + t.extra) +
+        "</strong></div><div>Ignoradas · " +
+        (rows.length - t.num) +
+        '</div><button id="back">Voltar à revisão</button> <button class="primary" id="again">Reiniciar</button>';
+      $("#again").onclick = reset;
+      $("#back").onclick = () => {
+        $("#result").hidden = true;
+        $("#review").hidden = false;
+        $("footer").hidden = false;
+      };
+    };
+    reset();
+  </script>
+</html>
