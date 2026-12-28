@@ -66,6 +66,23 @@ function setup(url: string, rows = [expenseRow()]) {
   return { api, client, mount, ...mount() };
 }
 
+it("opens the Inter importer directly from the expense toolbar", async () => {
+  setup("/");
+  const trigger = await screen.findByRole("button", {
+    name: "Importar do Inter",
+  });
+  expect(trigger.previousElementSibling).toHaveTextContent("Despesa");
+  expect(trigger.nextElementSibling).toHaveTextContent("Filtrar");
+  fireEvent.click(trigger);
+  expect(
+    await screen.findByRole("dialog", { name: /Importar do Inter/ }),
+  ).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Fechar diálogo" }));
+  expect(
+    screen.queryByRole("dialog", { name: /Importar do Inter/ }),
+  ).toBeNull();
+});
+
 it.each([false, true])(
   "entry from overview preserves its resource and overview settings (revenues=%s)",
   async (revenues) => {

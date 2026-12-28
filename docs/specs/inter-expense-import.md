@@ -8,7 +8,7 @@ Use the [B3 import flow](../../react/src/pages/private/Assets/ImportB3/index.tsx
 
 ## 1. Upload
 
-Open **Despesas → Mais ações → Importar do Inter** from the [existing toolbar](../../react/src/pages/private/Expenses/Table/ToopToolBar/index.tsx). Reuse B3's full-screen dialog and [file drop area](../../react/src/pages/private/Assets/ImportB3/FileDropArea.tsx). Select an active bank account and upload a card CSV, checking OFX or both. Use OFX for checking because the importer requires a transaction ID for each entry.
+In **Despesas**, select **Importar do Inter** between **Despesa** and **Filtrar** on the [toolbar](../../react/src/pages/private/Expenses/Table/ToopToolBar/index.tsx). Reuse B3's full-screen dialog and [file drop area](../../react/src/pages/private/Assets/ImportB3/FileDropArea.tsx). Select an active bank account and upload a card CSV, checking OFX or both. Use OFX for checking because the importer requires a transaction ID for each entry.
 
 Validate the contents before preview. The card CSV has the headers `Data`, `Lançamento`, `Categoria`, `Tipo` and `Valor`. If the user drops the checking CSV or PDF, direct them to the checking OFX and keep any valid card file in place.
 

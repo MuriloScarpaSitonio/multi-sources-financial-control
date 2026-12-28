@@ -67,7 +67,6 @@ const TopToolBarExtraActionsMenu = ({
   const [anchorEl, setAnchorEl] = useState<null | HTMLElement>(null);
   const [openDrawer, setOpenDrawer] = useState(false);
 
-  const [importOpen, setImportOpen] = useState(false);
   const onClose = () => setAnchorEl(null);
   return (
     <>
@@ -93,17 +92,6 @@ const TopToolBarExtraActionsMenu = ({
             Pesquisar todas as despesas
           </MenuItem>
         )}
-        <MenuItem
-          onClick={() => {
-            onClose();
-            setImportOpen(true);
-          }}
-        >
-          <ListItemIcon>
-            <UploadFileIcon fontSize="small" />
-          </ListItemIcon>
-          Importar do Inter
-        </MenuItem>
         <ManageRelatedEntitiesMenuItem
           onClick={() => {
             setOpenDrawer(true);
@@ -114,7 +102,6 @@ const TopToolBarExtraActionsMenu = ({
         <ToggleDensityMenuItem table={table} />
         <ToggleFullScreenMenuItem table={table} />
       </Menu>
-      {importOpen && <ImportInter onClose={() => setImportOpen(false)} />}
       <ManageRelatedEntitiesDrawer
         open={openDrawer}
         onClose={() => setOpenDrawer(false)}
@@ -152,6 +139,7 @@ const TopToolBar = ({
 }) => {
   const [anchorEl, setAnchorEl] = useState<null | HTMLElement>(null);
   const [openDrawer, setOpenDrawer] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
 
   return (
     <>
@@ -204,6 +192,14 @@ const TopToolBar = ({
             </Button>
             <Button
               variant="neutral"
+              startIcon={<UploadFileIcon />}
+              size="large"
+              onClick={() => setImportOpen(true)}
+            >
+              Importar do Inter
+            </Button>
+            <Button
+              variant="neutral"
               startIcon={<FilterListIcon />}
               onClick={(e) => setAnchorEl(e.currentTarget)}
             >
@@ -242,6 +238,7 @@ const TopToolBar = ({
         setFilters={setFilters}
         searchDateControls={searchDateControls}
       />
+      {importOpen && <ImportInter onClose={() => setImportOpen(false)} />}
       <ExpenseDrawer open={openDrawer} onClose={() => setOpenDrawer(false)} />
     </>
   );
