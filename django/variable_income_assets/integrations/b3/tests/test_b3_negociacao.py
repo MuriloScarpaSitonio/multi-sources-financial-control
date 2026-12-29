@@ -100,7 +100,7 @@ def test_skips_unknown_movement_label(tmp_path):
 
 def test_missing_required_header_raises(tmp_path):
     bad_header = [h for h in NEGOCIACAO_HEADER if h != "Quantidade"]
-    bad_row = [c for h, c in zip(NEGOCIACAO_HEADER, BBAS3_BUY) if h != "Quantidade"]
+    bad_row = [c for h, c in zip(NEGOCIACAO_HEADER, BBAS3_BUY, strict=True) if h != "Quantidade"]
     path = _build(tmp_path, [bad_row], header=bad_header)
 
     with pytest.raises(B3ParserError, match="Quantidade"):
@@ -115,3 +115,25 @@ def test_missing_sheet_raises(tmp_path):
 
     with pytest.raises(B3ParserError):
         parse_negotiations(str(path))
+
+
+@pytest.mark.parametrize(
+    ("column", "bad"),
+    [("Quantidade", "NaN"), ("Preço", "invalid"), ("Data do Negócio", "31/02/2025")],
+)
+def test_bad_trade_cell_identifies_row_and_column(tmp_path, column, bad):
+    row = list(BBAS3_BUY)
+    row[NEGOCIACAO_HEADER.index(column)] = bad
+    path = _build(tmp_path, [ITSA4_SELL, row])
+    with pytest.raises(B3ParserError, match=f"row 3: .*{column}"):
+        parse_negotiations(path)
+
+
+def test_excel_date_and_decimal_strings(tmp_path):
+    row = list(BBAS3_BUY)
+    row[0] = date(2026, 4, 2)
+    row[6:8] = ["100", "23.3900"]
+    [trade] = parse_negotiations(_build(tmp_path, [row]))
+    assert trade.operation_date == row[0]
+    assert trade.quantity == Decimal("100")
+    assert trade.price == Decimal("23.39")

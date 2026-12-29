@@ -223,3 +223,18 @@ def test_partial_close_reopen_and_missing_quote(client, portfolio, monkeypatch):
         .order_by("operation_date", "pk")
         .values_list("current_currency_conversion_rate", flat=True)
     ) == [Decimal("5.00"), Decimal("5.78"), Decimal("5.78"), Decimal("5.78")]
+
+
+def test_ambiguous_upload_cannot_write(client, portfolio):
+    before = snapshot()
+    for extra in (
+        {"another": SimpleUploadedFile("b.pdf", PDF.read_bytes())},
+        {"dry_run": ["true", "false"]},
+    ):
+        response = client.post(
+            URL,
+            {"file": SimpleUploadedFile("a.pdf", PDF.read_bytes()), "dry_run": False, **extra},
+            format="multipart",
+        )
+        assert response.status_code == 400
+        assert snapshot() == before

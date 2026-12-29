@@ -1,6 +1,5 @@
 from collections import defaultdict
 from collections.abc import Callable
-from decimal import Decimal
 from types import SimpleNamespace
 
 from django.db import transaction
@@ -9,8 +8,8 @@ from rest_framework.exceptions import ValidationError as DRFValidationError
 
 from ...domain.models import Asset as DomainAsset
 from ...models import Asset, Transaction
-from ...serializers import TransactionListSerializer
-from .schemas import Trade, TradeRates
+from ...serializers import ImportedTransactionSerializer
+from .schemas import Trade, TradeRate, TradeRates
 
 
 def _validation_message(exc: DRFValidationError) -> str:
@@ -37,24 +36,13 @@ def existing_transactions(asset_ids) -> dict[int, set]:
     return existing
 
 
-def _create_transaction(
-    *,
-    user,
-    asset_pk: int,
-    trade: Trade,
-    current_currency_conversion_rate: Decimal | None = None,
-) -> None:
-    data = {
-        "asset_pk": asset_pk,
-        "action": trade.action.value,
-        "price": str(trade.price),
-        "quantity": str(trade.quantity),
-        "operation_date": trade.operation_date.strftime("%d/%m/%Y"),
-    }
-    if current_currency_conversion_rate is not None:
-        data["current_currency_conversion_rate"] = str(current_currency_conversion_rate)
-    tx_serializer = TransactionListSerializer(
-        data=data, context={"request": SimpleNamespace(user=user)}
+def _create_transaction(*, user, asset_pk: int, trade: Trade, quote: TradeRate | None) -> None:
+    data = trade.model_dump(exclude={"code"})
+    data["asset_pk"] = asset_pk
+    if quote is not None and quote.value is not None:
+        data["current_currency_conversion_rate"] = quote.value
+    tx_serializer = ImportedTransactionSerializer(
+        data=data, context={"request": SimpleNamespace(user=user), "quote": quote}
     )
     tx_serializer.is_valid(raise_exception=True)
     tx_serializer.save()
@@ -116,29 +104,15 @@ def apply_trades(
             if key in existing:
                 continue
 
-            tx_payload = {
-                "action": trade.action.value,
-                "price": str(trade.price),
-                "quantity": str(trade.quantity),
-                "operation_date": trade.operation_date.isoformat(),
-            }
+            tx_payload = trade.model_dump(mode="json", exclude={"code"})
+            quote = rates[code, trade.operation_date, trade.action] if rates is not None else None
+            if quote is not None and quote.value is not None:
+                tx_payload.update(
+                    current_currency_conversion_rate=str(quote.value), rate_source=quote.source
+                )
             try:
-                rate = None
-                if rates is not None:
-                    quote = rates[code, trade.operation_date, trade.action]
-                    if quote.value is None:
-                        raise DRFValidationError(quote.source)
-                    rate = quote.value
-                    tx_payload.update(
-                        current_currency_conversion_rate=str(rate), rate_source=quote.source
-                    )
                 with transaction.atomic():
-                    _create_transaction(
-                        user=user,
-                        asset_pk=asset_pk,
-                        trade=trade,
-                        current_currency_conversion_rate=rate,
-                    )
+                    _create_transaction(user=user, asset_pk=asset_pk, trade=trade, quote=quote)
             except DRFValidationError as exc:
                 # e.g. a sell that exceeds holdings (partial history). Skip it and
                 # report it instead of aborting the whole import.

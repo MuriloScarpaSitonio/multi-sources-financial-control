@@ -1,8 +1,11 @@
 from collections import defaultdict
-from dataclasses import dataclass
-from datetime import date
-from decimal import Decimal, InvalidOperation
+from datetime import date, datetime
+from decimal import Decimal
 from http.client import HTTPException
+from typing import Annotated
+
+from pydantic import BaseModel, Field, OnErrorOmit, ValidationError, field_validator
+from pydantic.dataclasses import dataclass
 
 from ..fire_returns.sources import PTAX_URL, fetch_json
 
@@ -13,12 +16,26 @@ class DailyPtax:
     sell: Decimal | None
 
 
-def _quote(value: object) -> Decimal | None:
-    try:
-        rate = Decimal(str(value))
-    except InvalidOperation:
-        return None
-    return rate if rate.is_finite() and rate > 0 else None
+type Quote = Annotated[Decimal, Field(gt=0, allow_inf_nan=False)]
+
+
+class _BcbQuote(BaseModel):
+    timestamp: datetime = Field(alias="dataHoraCotacao")
+    buy: Quote | None = Field(alias="cotacaoCompra", default=None)
+    sell: Quote | None = Field(alias="cotacaoVenda", default=None)
+
+    @field_validator("buy", "sell", mode="wrap")
+    @classmethod
+    def available_quote(cls, value, handler) -> Decimal | None:
+        # A bad price on one side must not discard the other side.
+        try:
+            return handler(value)
+        except ValidationError:
+            return None
+
+
+class _BcbResponse(BaseModel):
+    value: list[OnErrorOmit[_BcbQuote]]
 
 
 def fetch_daily_ptax(days: set[date]) -> dict[date, DailyPtax]:
@@ -39,19 +56,11 @@ def fetch_daily_ptax(days: set[date]) -> dict[date, DailyPtax]:
                     "$format": "json",
                 },
             )
+            response = _BcbResponse.model_validate(payload)
         except (OSError, HTTPException, ValueError):
             continue
-        if not isinstance(payload, dict) or not isinstance(payload.get("value"), list):
-            continue
-        for row in payload["value"]:
-            if not isinstance(row, dict):
-                continue
-            try:
-                day = date.fromisoformat(str(row.get("dataHoraCotacao"))[:10])
-            except ValueError:
-                continue
+        for quote in response.value:
+            day = quote.timestamp.date()
             if day in days:
-                result[day] = DailyPtax(
-                    _quote(row.get("cotacaoCompra")), _quote(row.get("cotacaoVenda"))
-                )
+                result[day] = DailyPtax(quote.buy, quote.sell)
     return result

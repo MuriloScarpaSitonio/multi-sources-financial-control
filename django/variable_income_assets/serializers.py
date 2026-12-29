@@ -167,6 +167,14 @@ class TransactionListSerializer(TransactionSerializer):
         )
 
 
+class ImportedTransactionSerializer(TransactionListSerializer):
+    def validate(self, attrs):
+        quote = self.context.get("quote")
+        if quote is not None and quote.value is None:
+            raise serializers.ValidationError(quote.source)
+        return super().validate(attrs)
+
+
 class PassiveIncomeSerializer(serializers.ModelSerializer):
     user = serializers.HiddenField(default=serializers.CurrentUserDefault())
     type = CustomChoiceField(choices=choices.PassiveIncomeTypes.choices)
@@ -717,11 +725,17 @@ class InterImportSerializer(serializers.Serializer):
     file = serializers.FileField()
     dry_run = serializers.BooleanField()
 
-    def validate(self, attrs):
-        # Multipart BooleanField treats a missing checkbox as False (apply).
-        if "dry_run" not in self.initial_data:
+    def to_internal_value(self, data):
+        files = self.context["request"].FILES
+        if set(files) != {"file"} or len(files.getlist("file")) != 1:
+            raise serializers.ValidationError(
+                {"operation": "Inter", "detail": "Envie um único PDF do Inter."}
+            )
+        # DRF otherwise treats a missing multipart checkbox as False (apply)
+        # and silently takes the last of several conflicting values.
+        if len(data.getlist("dry_run")) != 1:
             raise serializers.ValidationError({"dry_run": "Informe se é uma pré-visualização."})
-        return attrs
+        return super().to_internal_value(data)
 
 
 class B3ImportSerializer(serializers.Serializer):

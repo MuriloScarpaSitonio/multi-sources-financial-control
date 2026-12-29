@@ -48,7 +48,7 @@ Keep the source links, article numbers and short Portuguese excerpts beside the 
 
 - [ ] Write `test_daily_quotes_preserve_both_sides` with a mocked BCB response. Assert `quotes[day].buy == Decimal("5.1234")` and `quotes[day].sell == Decimal("5.1240")`. Test two days in one month, repeated requests for a date, empty input and a failed date range alongside a successful range.
 - [ ] Run `uv run pytest variable_income_assets/tests/integrations/test__ptax.py -q` and confirm the daily provider is missing.
-- [ ] Implement [BCB daily quotes][bcb] with `CotacaoDolarPeriodo`, selecting `dataHoraCotacao,cotacaoCompra,cotacaoVenda`. Batch requested dates by year, retain only requested days, parse decimal values without binary arithmetic and preserve successful batches on network errors. Reuse results within the import or report. Leave FIRE's month-end series unchanged.
+- [ ] Implement [BCB daily quotes][bcb] with `CotacaoDolarPeriodo`, selecting `dataHoraCotacao,cotacaoCompra,cotacaoVenda`. Validate the response, timestamps and decimal quotes with Pydantic. Keep each valid side when the other is missing. Batch requested dates by year, retain only requested days and preserve successful batches on network errors. Reuse results within the import or report. Leave FIRE's month-end series unchanged.
 - [ ] Rerun the same tests. Expect both sides at published precision and zero requests for empty input.
 - [ ] Commit the provider and tests together.
 
@@ -69,27 +69,27 @@ Keep the source links, article numbers and short Portuguese excerpts beside the 
 
 ### Task 3. Parse the Inter confirmation
 
-**Files:** Create `integrations/inter/__init__.py`, `integrations/inter/parser.py`, `tests/integrations/test__inter_parser.py` and a synthetic `tests/integrations/fixtures/inter_trades.pdf`. Update `django/pyproject.toml`, `django/uv.lock` and both `django/requirements-*.txt` exports.
+**Files:** Create `integrations/inter/__init__.py`, `integrations/inter/parser.py`, `integrations/inter/schemas.py`, `tests/integrations/test__inter_parser.py` and a synthetic `tests/integrations/fixtures/inter_trades.pdf`. Update `django/pyproject.toml`, `django/uv.lock` and both `django/requirements-*.txt` exports.
 
 **Interface:** `parse_confirmation(pdf: bytes) -> list[Trade]` using the shared frozen record from `integrations/trades/schemas.py`. Raise `InterParserError` for a bad file, with page context when available.
 
 - [ ] Write `test_seven_fills_cross_pages` against the [worked example](../specs/2026-12-29-inter-usd-trade-import-design.md#worked-example). Assert `len(fills) == 7`, CHTR quantities 7 and 0.35123642, three URA buys and two NXE buys including 0.13881644. Check the 23 December trade date, positive sell quantities and unit prices 176.841, 30.5886 and 7.4386. Move the fractional sell to the next page in a fixture variation and repeat the assertions.
 - [ ] Run `uv run pytest variable_income_assets/tests/integrations/test__inter_parser.py -q`. Confirm the new reader is missing.
 - [ ] Add `pypdf` using `uv add pypdf`. Regenerate both requirements exports with the exact `uv export` commands in their headers. Check the diff for unrelated dependency changes.
-- [ ] Read the confirmation table across pages. Map Buy/Sell to the existing action enum, parse MM/DD/YYYY and Decimal values, ignore fee and net lines, headers and disclosures. Reject unrelated, unreadable, empty and truncated confirmations without returning partial trades.
+- [ ] Use each page’s column headings to locate the trade cells. Validate the document, pages and trade fields with Pydantic. Ignore fees, totals and disclosures. Reject unrelated, unreadable, empty and truncated confirmations without returning partial trades.
 - [ ] Rerun the parser tests, including malformed documents. Expect seven independent fills and safe error messages.
 - [ ] Commit the parser, dependency files and synthetic fixtures together.
 
 ### Task 4. Share trade processing between brokers
 
-**Files:** Create `integrations/trades/schemas.py`, `integrations/trades/handlers.py` and `tests/integrations/test__trades.py`. Update the B3 stock parser and handler to use the shared trade record and writer. Keep position-based asset creation in B3.
+**Files:** Create `integrations/trades/schemas.py`, `integrations/trades/handlers.py` and `tests/integrations/test__trades.py`. Use independent Pydantic models for B3 and Inter rows. Both extend the shared trade record and use the same writer. Keep position-based asset creation in B3.
 
 **Interface:** Use `apply_trades(*, user, trades, assets, missing_reason, create_asset=None, rates=None)`. B3 supplies the position-based asset creation callback. Inter supplies the USD asset map and exchange rates. Each `TradeRate` carries an optional decimal value and its source or an explanation of the missing quote.
 
 - [ ] Pin the existing behavior in tests. Two fresh identical fills yield two creations. A key already present before a run yields no action. Two fills for one missing ticker yield `["skipped"]`. An oversell followed by a valid trade yields `["error", "transaction_created"]`.
 - [ ] Run `uv run pytest variable_income_assets/tests/integrations/test__b3_handlers.py -k negociac -q` to establish the B3 baseline. Add a failing USD case with an identically named BRL asset and a different user's USD holding.
 - [ ] Extract the existing grouping and write loop. Keep B3's first match by ID, existing-key set, chronological ordering, per-fill savepoints and serializer. For Inter restrict matches to the user's USD assets and omit the asset creation callback. Return one **Ignorado** for a missing symbol without offering a B3 workbook. Leave position-based creation unchanged for B3.
-- [ ] Extend `_create_transaction` with optional `current_currency_conversion_rate: Decimal | None = None`. Send it only for USD trades. Add string fields `current_currency_conversion_rate` and `rate_source` to the Inter transaction details. Retain the normal serializer error path for rejected trades. A sale's write result never gates a purchase.
+- [ ] Pass typed trade data to DRF’s `ImportedTransactionSerializer`. Supply the quote only for USD trades. Add string fields `current_currency_conversion_rate` and `rate_source` to the Inter transaction details. Retain the normal serializer error path for rejected trades. A sale's write result never gates a purchase.
 - [ ] Run `uv run pytest variable_income_assets/tests/integrations/test__b3_handlers.py variable_income_assets/tests/integrations/test__b3_import_api.py variable_income_assets/tests/integrations/test__trades.py -q`. Expect all B3 and shared-handler cases to pass.
 - [ ] Commit the shared path with its regression tests.
 
@@ -116,7 +116,7 @@ Keep the source links, article numbers and short Portuguese excerpts beside the 
 - [ ] Build the authenticated API tests from `tests/integrations/test__b3_import_api.py`. With the clock after the example trade date, assert seven creation actions on preview, no persisted changes, seven saved fills on apply and no creations on retry. Verify asset balances, read models, closed operations and the rate saved for each transaction.
 - [ ] Cover multiple uploads under the same key, unreadable PDFs, a missing symbol, a rejected sale with a known rate, a saved match between preview and apply and an unexpected failure after the first write. Assert HTTP 400 for file errors, row outcomes for domain errors and complete rollback for the unexpected failure.
 - [ ] Run `uv run pytest variable_income_assets/tests/integrations/test__inter_import_api.py -q` and confirm the missing action.
-- [ ] Add a sibling to `b3_import` using its authentication, multipart parsers, result serializer and file error format. Validate the number of files before reading. Pass only the authenticated user's ID. Parse, calculate rates and call task 4 under B3's transaction pattern. Roll back preview, rerun against current state on apply and return the resulting actions.
+- [ ] Add a sibling to `b3_import` using its authentication, multipart parsers, result serializer and file error format. Use DRF’s `InterImportSerializer` to require one upload and one explicit preview or apply flag before reading. Pass only the authenticated user's ID. Parse, calculate rates and call task 4 under B3's transaction pattern. Roll back preview, rerun against current state on apply and return the resulting actions.
 - [ ] Rerun the task tests and `uv run pytest variable_income_assets/tests/integrations -k 'b3 or inter_' -q`. Verify no duplicate creation or leaked preview writes.
 - [ ] Commit the endpoint and tests.
 

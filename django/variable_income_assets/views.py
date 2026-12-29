@@ -184,12 +184,9 @@ class AssetViewSet(
     )
     @action(methods=("POST",), detail=False, parser_classes=(MultiPartParser, FormParser))
     def inter_import(self, request: Request) -> Response:
-        if set(request.FILES) != {"file"} or len(request.FILES.getlist("file")) != 1:
-            return Response(
-                {"operation": "Inter", "detail": "Envie um único PDF do Inter."},
-                status=HTTP_400_BAD_REQUEST,
-            )
-        serializer = serializers.InterImportSerializer(data=request.data)
+        serializer = serializers.InterImportSerializer(
+            data=request.data, context=self.get_serializer_context()
+        )
         serializer.is_valid(raise_exception=True)
         try:
             result = run_inter_import(user_id=request.user.id, **serializer.validated_data)

@@ -1,8 +1,9 @@
 from datetime import date
-from decimal import Decimal
+from io import BytesIO
 from pathlib import Path
 
 import pytest
+from pypdf import PdfReader, PdfWriter
 
 from variable_income_assets.integrations.inter import parser
 
@@ -10,6 +11,8 @@ PDF = Path(__file__).parent / "fixtures/inter_trades.pdf"
 
 
 def test_seven_fills_cross_pages():
+    # Each page repeats its own headers. The fractional sale is on page 2,
+    # with no amounts block. Page 3 reverses the quantity and price columns.
     fills = parser.parse_confirmation(PDF.read_bytes())
     assert [(t.code, t.action.value, str(t.quantity), str(t.price)) for t in fills] == [
         ("CHTR", "SELL", "7", "176.841"),
@@ -23,61 +26,51 @@ def test_seven_fills_cross_pages():
     assert {t.operation_date for t in fills} == {date(2026, 12, 23)}
 
 
-def test_repeated_header_before_fractional_sell():
-    pages = parser.extract_pages(PDF.read_bytes())
-    header, body = pages[0].split("Capacity", 1)
-    cut = body.rindex("CHTR")
-    fills = parser.parse_pages(
-        [
-            header + "Capacity" + body[:cut] + "Page 1 of 4",
-            header + "Capacity\n" + body[cut:].replace("Page 1 of 3", "Page 2 of 4"),
-            pages[1].replace("Page 2 of 3", "Page 3 of 4"),
-            pages[2].replace("Page 3 of 3", "Page 4 of 4"),
-        ]
-    )
-    assert fills == parser.parse_pages(pages)
-    assert fills[1].quantity == Decimal("0.35123642")
+@pytest.mark.parametrize("order", [[0], [0, None, 2, 3], [0, 0, 2, 3], [1, 0, 2, 3]])
+def test_reject_incomplete_or_repeated_pages(order):
+    source = PdfReader(PDF)
+    writer = PdfWriter()
+    for index in order:
+        if index is None:
+            writer.add_blank_page(width=760, height=790)
+        else:
+            writer.add_page(source.pages[index])
+    output = BytesIO()
+    writer.write(output)
+    with pytest.raises(parser.InterParserError):
+        parser.parse_confirmation(output.getvalue())
 
 
-def test_reject_incomplete_or_unrelated_confirmation():
-    pages = parser.extract_pages(PDF.read_bytes())
-    for bad in (
-        [],
-        ["unrelated"],
-        [pages[0].replace("30.5886", "bad", 1), *pages[1:]],
-        [pages[0].split("0.6919179")[0] + "Page 1 of 3", *pages[1:]],
-        [pages[0].replace("Sell", "?", 1), *pages[1:]],
-    ):
-        with pytest.raises(parser.InterParserError):
-            parser.parse_pages(bad)
+@pytest.mark.parametrize(
+    ("cell", "replacement"),
+    [
+        ("30.5886", "30,5886"),
+        ("30.5886", "NaN"),
+        ("-7", "0"),
+        ("20", "-1"),
+        ("Buy", "???"),
+        ("12/23/2026", "12/99/2026"),
+        ("Quantity", "Unknown"),
+        ("Price", "Value"),
+        ("NXE", ""),
+        ("Inter Securities", "Other Securities"),
+        ("Page 2 of 4", "Page 2 of 5"),
+    ],
+)
+def test_reject_bad_cell_before_returning_any_trades(cell, replacement):
+    writer = PdfWriter(clone_from=PDF)
+    original = f"({cell})" if cell != "Inter Securities" else cell
+    changed = original.replace(cell, replacement)
+    for page in writer.pages:
+        content = page.get_contents()
+        content.set_data(content.get_data().replace(original.encode(), changed.encode()))
+        page.replace_contents(content)
+    output = BytesIO()
+    writer.write(output)
+    with pytest.raises(parser.InterParserError):
+        parser.parse_confirmation(output.getvalue())
+
+
+def test_reject_non_pdf():
     with pytest.raises(parser.InterParserError):
         parser.parse_confirmation(b"not pdf")
-
-
-def test_pdf_with_whole_rows_on_one_line():
-    pages = parser.extract_pages(PDF.read_bytes())
-    assert parser.parse_pages([" ".join(page.split()) for page in pages]) == parser.parse_pages(
-        pages
-    )
-
-
-@pytest.mark.parametrize("problem", ["truncated", "blank", "repeated", "wrong_count"])
-def test_no_partial_import_of_damaged_pdf(problem):
-    pages = parser.extract_pages(PDF.read_bytes())
-    damaged = {
-        "truncated": pages[:1],
-        "blank": [pages[0], "", pages[2]],
-        "repeated": [pages[0], pages[0], pages[2]],
-        "wrong_count": [pages[0], pages[1].replace("2 of 3", "2 of 4"), pages[2]],
-    }
-    with pytest.raises(parser.InterParserError):
-        parser.parse_pages(damaged[problem])
-
-
-def test_reject_executions_merged_by_missing_amount_block():
-    pages = parser.extract_pages(PDF.read_bytes())
-    first = pages[0]
-    start = first.index("Principal Amount", first.index("0.35123642"))
-    pages[0] = first[:start] + first[first.index("URA") :]
-    with pytest.raises(parser.InterParserError):
-        parser.parse_pages(pages)

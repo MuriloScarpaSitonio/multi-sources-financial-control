@@ -1,96 +1,80 @@
-import re
-from datetime import datetime
-from decimal import Decimal, InvalidOperation
+from collections import defaultdict
 from io import BytesIO
 
-from pypdf import PdfReader
+from pydantic import ValidationError
+from pypdf import PageObject, PdfReader
 from pypdf.errors import PyPdfError
 
-from ...choices import TransactionActions
 from ..trades.schemas import Trade
+from .schemas import InterConfirmation, InterPage, InterTrade
 
-_HEADER = (
-    "Symbol Security A/CType Action Execution Time Quantity Price Trade Date Settle Date Capacity"
-)
-_PAGE = re.compile(r"\bPage (\d+) of (\d+)\b")
-_EXECUTION = re.compile(r"\b(?:Buy|Sell) \d{1,2}:\d{2}:\d{2} [AP]M\b")
-_NET = re.compile(r"Net Amount \(?\$[\d,.]+\)?")
+_COLUMNS = {field.alias for field in InterTrade.model_fields.values()}
 
 
 class InterParserError(ValueError):
     pass
 
 
-def extract_pages(pdf: bytes) -> list[str]:
-    if not pdf.startswith(b"%PDF-"):
-        raise InterParserError("Envie uma confirmação de negociação do Inter em PDF.")
-    try:
-        return [page.extract_text() for page in PdfReader(BytesIO(pdf)).pages]
-    except (PyPdfError, ValueError, OSError, KeyError, IndexError) as exc:
-        raise InterParserError("Não foi possível ler o PDF do Inter.") from exc
+def _read_page(page: PageObject) -> InterPage:
+    # pypdf supplies the cells separately. Group by baseline, then use this
+    # page's headings to identify the cells, regardless of column order.
+    rows = defaultdict(list)
 
+    def collect(text, cm, tm, font, size):
+        if cell := " ".join(text.split()):
+            x, y = tm[4:6]
+            rows[round(y, 1)].append((x, cell))
 
-def _fill(lines: list[str]) -> Trade:
-    # Security descriptions may wrap. Read the execution columns from the right.
-    if len(_EXECUTION.findall(" ".join(lines))) != 1:
-        raise ValueError
-    action, _, _, qty, price, trade_date, _, _ = lines[-8:]
-    quantity = Decimal(qty.replace(",", ""))
-    unit_price = Decimal(price.replace(",", ""))
-    if (
-        len(lines) < 10
-        or not re.fullmatch(r"[A-Z0-9.\-/]+", lines[0])
-        or not quantity.is_finite()
-        or not unit_price.is_finite()
-        or not quantity
-        or unit_price <= 0
-        or (action == "Buy" and quantity < 0)
-    ):
-        raise ValueError
-    return Trade(
-        code=lines[0],
-        action={"Buy": TransactionActions.buy, "Sell": TransactionActions.sell}[action],
-        operation_date=datetime.strptime(trade_date, "%m/%d/%Y").date(),
-        quantity=abs(quantity),
-        price=unit_price,
-    )
-
-
-def parse_pages(pages: list[str]) -> list[Trade]:
-    # pypdf may put each cell on its own line or join an entire table row.
-    pages = [" ".join(page.split()) for page in pages]
-    text = " ".join(pages)
-    if not all(
-        label in text for label in ("Inter Securities", "DriveWealth", "Transaction Confirmation")
-    ):
-        raise InterParserError("O PDF não é uma confirmação de negociação do Inter.")
-    fills = []
-    numbered = _PAGE.search(text)
-    for page, table in enumerate(pages, 1):
-        if not table or (numbered and _PAGE.findall(table) != [(str(page), str(len(pages)))]):
-            raise InterParserError(f"Página {page} ausente, ilegível ou fora de sequência.")
-        if (
-            not _EXECUTION.search(table)
-            and "Symbol Security" not in table
-            and "Principal Amount" not in table
-        ):
+    text = " ".join(page.extract_text(visitor_text=collect).split())
+    header = {}
+    trades = []
+    for _, cells in sorted(rows.items(), reverse=True):
+        labels = {value for _, value in cells}
+        if len(labels & _COLUMNS) >= 2:
+            if not labels.issuperset(_COLUMNS):
+                raise ValueError("Incomplete header")
+            header = dict(cells)
             continue
-        try:
-            body = _PAGE.split(table.split(_HEADER, 1)[1], maxsplit=1)[0].strip()
-            *rows, remainder = _NET.split(body)
-            if not rows or remainder.strip():
-                raise ValueError
-            for row in rows:
-                execution, _ = row.split("Principal Amount")
-                fills.append(_fill(execution.split()))
-        except (ValueError, KeyError, IndexError, InvalidOperation) as exc:
-            raise InterParserError(
-                f"Não foi possível identificar as negociações na página {page}."
-            ) from exc
-    if not fills:
-        raise InterParserError("Nenhuma negociação encontrada no PDF do Inter.")
-    return fills
+        if not header:
+            if labels & {"Buy", "Sell"}:
+                raise ValueError("No header for execution")
+            continue
+        row = {}
+        for x, value in cells:
+            column = header[min(header, key=lambda left: abs(left - x))]
+            if column in _COLUMNS:
+                if column in row:
+                    raise ValueError("Ambiguous cell")
+                row[column] = value
+        # Notes and charge lines do not contain a trade action or ticker.
+        if "Action" in row or ("Symbol" in row and len(row) > 1):
+            trades.append(row)
+    if header and not trades:
+        raise ValueError("Empty trade table")
+    return InterPage.model_validate({"text": text, "trades": trades})
 
 
 def parse_confirmation(pdf: bytes) -> list[Trade]:
-    return parse_pages(extract_pages(pdf))
+    if not pdf.startswith(b"%PDF-"):
+        raise InterParserError("Envie uma confirmação de negociação do Inter em PDF.")
+    try:
+        pages = PdfReader(BytesIO(pdf)).pages
+        extracted = []
+        for number, page in enumerate(pages, 1):
+            try:
+                extracted.append(_read_page(page))
+            except ValueError:
+                raise InterParserError(
+                    f"Não foi possível identificar as negociações na página {number}."
+                ) from None
+    except InterParserError:
+        raise
+    except (PyPdfError, ValueError, OSError, KeyError, IndexError) as exc:
+        raise InterParserError("Não foi possível ler o PDF do Inter.") from exc
+
+    try:
+        confirmation = InterConfirmation(pages=extracted)
+    except ValidationError as exc:
+        error = exc.errors(include_input=False)[0]
+        raise InterParserError(error["msg"]) from None
+    return [trade for page in confirmation.pages for trade in page.trades]
