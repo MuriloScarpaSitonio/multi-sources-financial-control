@@ -286,6 +286,8 @@ pyopenssl==24.2.1
     # via pydrive2
 pyparsing==3.2.3
     # via httplib2
+pypdf==7.4.2
+    # via multi-sources-financial-control
 pytest==8.4.1
     # via
     #   pytest-cov
