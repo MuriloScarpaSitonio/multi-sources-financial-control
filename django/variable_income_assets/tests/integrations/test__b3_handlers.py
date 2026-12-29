@@ -1244,3 +1244,51 @@ def test_proventos_dry_run_persists_nothing(tmp_path, user):
     assert not PassiveIncome.objects.filter(asset__user=user, asset__code="BBAS3").exists()
     # the read-model upsert is rolled back too
     assert AssetReadModel.objects.get(write_model_pk=asset.id).credited_incomes == Decimal("0")
+
+
+def test_negociacao_shared_usd_rows(
+    user, another_user, stock_usa_asset, stock_usa_asset_metadata, sync_assets_read_model
+):
+    from ...integrations.b3.handlers import apply_negotiations
+    from ...integrations.b3.schemas import B3StockNegotiation, TradeRate
+
+    for owner, currency, kind in [
+        (user, Currencies.real, AssetTypes.stock),
+        (another_user, Currencies.dollar, AssetTypes.stock_usa),
+    ]:
+        AssetFactory(
+            user=owner, code="OTHER", currency=currency, type=kind, objective=AssetObjectives.growth
+        )
+    day = date(2025, 1, 8)
+    buy = B3StockNegotiation(code="URA", action="BUY", operation_date=day, quantity=1, price=10)
+    sell = buy.model_copy(update={"action": type(buy.action).SELL, "quantity": Decimal(3)})
+    missing = buy.model_copy(update={"code": "OTHER"})
+
+    def run():
+        return apply_negotiations(
+            user=user,
+            negotiations=[missing, missing, sell, buy, buy],
+            position_by_code={},
+            has_position_file=False,
+            usd_rates={
+                ("URA", day, action): TradeRate(Decimal("5.59"), "CHTR")
+                for action in [buy.action, sell.action]
+            },
+        )
+
+    actions = run()
+    assert [r["action"] for r in actions] == [
+        "skipped",
+        "error",
+        "transaction_created",
+        "transaction_created",
+    ]
+    assert actions[-1]["transaction"]["rate_source"] == "CHTR"
+    assert [r["action"] for r in run()] == ["skipped", "error"]
+    assert (
+        Transaction.objects.filter(
+            asset=stock_usa_asset, current_currency_conversion_rate=Decimal("5.59")
+        ).count()
+        == 2
+    )
+    assert not Transaction.objects.filter(asset__code="OTHER").exists()

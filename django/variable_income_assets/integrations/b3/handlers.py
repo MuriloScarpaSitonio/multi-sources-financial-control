@@ -48,6 +48,7 @@ from .schemas import (
     B3StockPosition,
     B3TesouroMovement,
     B3TesouroPosition,
+    TradeRates,
 )
 from .tesouro import parse_tesouro_movements, parse_tesouro_positions
 
@@ -809,17 +810,23 @@ def _create_negociacao_asset(*, user, position: B3StockPosition) -> int:
     return asset_serializer.save().id
 
 
-def _create_transaction(*, user, asset_pk: int, negotiation: B3StockNegotiation) -> None:
-    tx_serializer = TransactionListSerializer(
-        data={
-            "asset_pk": asset_pk,
-            "action": negotiation.action.value,
-            "price": str(negotiation.price),
-            "quantity": str(negotiation.quantity),
-            "operation_date": negotiation.operation_date.strftime("%d/%m/%Y"),
-        },
-        context={"request": _RequestContext(user)},
-    )
+def _create_transaction(
+    *,
+    user,
+    asset_pk: int,
+    negotiation: B3StockNegotiation,
+    current_currency_conversion_rate: Decimal | None = None,
+) -> None:
+    data = {
+        "asset_pk": asset_pk,
+        "action": negotiation.action.value,
+        "price": str(negotiation.price),
+        "quantity": str(negotiation.quantity),
+        "operation_date": negotiation.operation_date.strftime("%d/%m/%Y"),
+    }
+    if current_currency_conversion_rate is not None:
+        data["current_currency_conversion_rate"] = str(current_currency_conversion_rate)
+    tx_serializer = TransactionListSerializer(data=data, context={"request": _RequestContext(user)})
     tx_serializer.is_valid(raise_exception=True)
     tx_serializer.save()
 
@@ -827,15 +834,10 @@ def _create_transaction(*, user, asset_pk: int, negotiation: B3StockNegotiation)
 def _negociacao_actions(
     *,
     user,
-    user_id: int,
     negociacao_path_resolved: Path,
     posicao_path_resolved: Path | None,
 ) -> list[dict]:
     negotiations = parse_negotiations(negociacao_path_resolved)
-    by_code: dict[str, list[B3StockNegotiation]] = defaultdict(list)
-    for negotiation in negotiations:
-        by_code[negotiation.code].append(negotiation)
-
     position_by_code: dict[str, B3StockPosition] = {}
     if posicao_path_resolved is not None:
         for position in parse_stock_positions(posicao_path_resolved, asset_type=AssetTypes.stock):
@@ -847,11 +849,37 @@ def _negociacao_actions(
         ):
             position_by_code.setdefault(position.code, position)
 
-    # Bulk-load the existing assets (by code) and their transactions (for dedup)
-    # up front instead of one query per code.
-    assets_by_code: dict[str, Asset] = {}
-    for asset in Asset.objects.filter(user_id=user_id, code__in=set(by_code)).order_by("id"):
-        assets_by_code.setdefault(asset.code, asset)
+    return apply_negotiations(
+        user=user,
+        negotiations=negotiations,
+        position_by_code=position_by_code,
+        has_position_file=posicao_path_resolved is not None,
+    )
+
+
+def trade_assets(user_id: int, codes: set[str], *, usd_only: bool) -> dict[str, Asset]:
+    assets = Asset.objects.filter(user_id=user_id, code__in=codes)
+    if usd_only:
+        assets = assets.filter(currency=Currencies.dollar)
+    by_code = {}
+    for asset in assets.order_by("id"):
+        by_code.setdefault(asset.code, asset)
+    return by_code
+
+
+def apply_negotiations(
+    *,
+    user,
+    negotiations: list[B3StockNegotiation],
+    position_by_code: dict[str, B3StockPosition],
+    has_position_file: bool,
+    usd_rates: TradeRates | None = None,
+) -> list[dict]:
+    by_code: dict[str, list[B3StockNegotiation]] = defaultdict(list)
+    for negotiation in negotiations:
+        by_code[negotiation.code].append(negotiation)
+
+    assets_by_code = trade_assets(user.pk, set(by_code), usd_only=usd_rates is not None)
     existing_tx_by_asset = _bulk_fetch_existing_transactions(
         [asset.id for asset in assets_by_code.values()]
     )
@@ -867,12 +895,14 @@ def _negociacao_actions(
             if position is None:
                 reason = (
                     "ativo não cadastrado e sem linha correspondente na posição"
-                    if posicao_path_resolved is not None
+                    if has_position_file
                     else (
                         "ativo não cadastrado; marque 'Criar ativos ausentes' "
                         "e envie a posição para criá-lo"
                     )
                 )
+                if usd_rates is not None:
+                    reason = "ativo não cadastrado em USD"
                 actions.append({"code": code, "action": "skipped", "reason": reason})
                 continue
 
@@ -912,8 +942,22 @@ def _negociacao_actions(
                 "operation_date": negotiation.operation_date.isoformat(),
             }
             try:
+                rate = None
+                if usd_rates is not None:
+                    quote = usd_rates[code, negotiation.operation_date, negotiation.action]
+                    if quote.value is None:
+                        raise DRFValidationError(quote.source)
+                    rate = quote.value
+                    tx_payload.update(
+                        current_currency_conversion_rate=str(rate), rate_source=quote.source
+                    )
                 with djtransaction.atomic():
-                    _create_transaction(user=user, asset_pk=asset_pk, negotiation=negotiation)
+                    _create_transaction(
+                        user=user,
+                        asset_pk=asset_pk,
+                        negotiation=negotiation,
+                        current_currency_conversion_rate=rate,
+                    )
             except DRFValidationError as exc:
                 # e.g. a sell that exceeds holdings (partial history). Skip it and
                 # report it instead of aborting the whole import.
@@ -1038,7 +1082,6 @@ def import_b3_negociacoes(
         with djtransaction.atomic():
             actions = _negociacao_actions(
                 user=user,
-                user_id=user_id,
                 negociacao_path_resolved=negociacao_resolved,
                 posicao_path_resolved=posicao_resolved,
             )
