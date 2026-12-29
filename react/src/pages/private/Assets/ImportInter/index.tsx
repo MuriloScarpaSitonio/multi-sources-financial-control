@@ -19,9 +19,9 @@ function submitPdf(file: File, dryRun: boolean, edits: RateEdits) {
   const fd = new FormData();
   fd.append("file", file);
   fd.append("dry_run", String(dryRun));
-  const overrides = Object.values(edits).map((edit) => ({
-    ...edit,
-    rate: Number(edit.rate).toFixed(2),
+  const overrides = Object.entries(edits).map(([id, rate]) => ({
+    fill_id: Number(id),
+    rate: Number(rate).toFixed(2),
   }));
   if (overrides.length) fd.append("rate_overrides", JSON.stringify(overrides));
   return importInter(fd);
@@ -39,7 +39,7 @@ export default function InterImportDrawer({
   const [edits, setEdits] = useState<RateEdits>({});
   const [review, setReview] = useState<ImportResponse | "error" | null>(null);
   const edited = Object.keys(edits).length > 0;
-  const valid = Object.values(edits).every((edit) => validRate(edit.rate));
+  const valid = Object.values(edits).every(validRate);
   const changeRates = (next: RateEdits) => {
     setReview(null);
     setEdits(next);

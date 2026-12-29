@@ -5,6 +5,7 @@ export type ImportOperation =
   | "proventos";
 
 export type ImportTransaction = {
+  fill_id?: number;
   current_currency_conversion_rate?: string;
   rate_source?: string;
   action: string;

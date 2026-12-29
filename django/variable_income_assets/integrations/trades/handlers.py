@@ -9,7 +9,7 @@ from rest_framework.exceptions import ValidationError as DRFValidationError
 from ...domain.models import Asset as DomainAsset
 from ...models import Asset, Transaction
 from ...serializers import ImportedTransactionSerializer
-from .schemas import Trade, TradeRate, TradeRates
+from .schemas import Trade, TradeFill, TradeRate, TradeRates
 
 
 def _validation_message(exc: DRFValidationError) -> str:
@@ -37,7 +37,7 @@ def existing_transactions(asset_ids) -> dict[int, set]:
 
 
 def _create_transaction(*, user, asset_pk: int, trade: Trade, quote: TradeRate | None) -> None:
-    data = trade.model_dump(exclude={"code"})
+    data = trade.model_dump(exclude={"code", "fill_id"})
     data["asset_pk"] = asset_pk
     if quote is not None and quote.value is not None:
         data["current_currency_conversion_rate"] = quote.value
@@ -105,7 +105,9 @@ def apply_trades(
                 continue
 
             tx_payload = trade.model_dump(mode="json", exclude={"code"})
-            quote = rates[code, trade.operation_date, trade.action] if rates is not None else None
+            quote = trade.rate_override if isinstance(trade, TradeFill) else None
+            if quote is None and rates is not None:
+                quote = rates[code, trade.operation_date, trade.action]
             if quote is not None and quote.value is not None:
                 tx_payload.update(
                     current_currency_conversion_rate=str(quote.value), rate_source=quote.source

@@ -57,6 +57,7 @@ const preview = {
           action: "transaction_created",
           code: "URA",
           transaction: {
+            fill_id: 3,
             action: "BUY",
             price: "30.5886",
             quantity: "20",
@@ -150,54 +151,47 @@ it("keeps B3 workbook selection and its existing multipart fields", async () => 
   expect(screen.queryByRole("textbox", { name: /URA/ })).toBeNull();
 });
 
-it("edits one Inter rate per symbol, date and side and applies the reviewed rate", async () => {
-  const row = preview.reports.negociacoes.actions[0];
-  const actions = [
-    row,
-    row,
-    { ...row, code: "NXE" },
-    { ...row, transaction: { ...row.transaction, action: "SELL" } },
-    {
-      ...row,
-      transaction: { ...row.transaction, operation_date: "2026-12-24" },
+it("edits only one execution even when two Inter transactions are identical", async () => {
+  const first = preview.reports.negociacoes.actions[0];
+  const second = {
+    ...first,
+    transaction: { ...first.transaction, fill_id: 4 },
+  };
+  const manual = {
+    ...second,
+    transaction: {
+      ...second.transaction,
+      current_currency_conversion_rate: "5.40",
+      rate_source: "Manual",
     },
-  ];
+  };
   const submit = vi
     .mocked(importInter)
     .mockResolvedValueOnce({
       dry_run: true,
-      reports: { negociacoes: { dry_run: true, actions } },
+      reports: { negociacoes: { dry_run: true, actions: [first, second] } },
     })
     .mockResolvedValueOnce({
       dry_run: true,
-      reports: {
-        negociacoes: {
-          dry_run: true,
-          actions: [
-            {
-              ...row,
-              transaction: {
-                ...row.transaction,
-                current_currency_conversion_rate: "5.40",
-                rate_source: "Manual",
-              },
-            },
-          ],
-        },
-      },
+      reports: { negociacoes: { dry_run: true, actions: [first, manual] } },
     })
     .mockResolvedValueOnce({ dry_run: false, reports: {} });
   setup();
   fireEvent.change(input(), { target: { files: [pdf("trades.pdf")] } });
   fireEvent.click(button("Pré-visualizar"));
   const field = await screen.findByRole("textbox", {
-    name: /URA.*Compra.*23\/12\/2026/,
+    name: /#4.*URA.*Compra.*23\/12\/2026/,
   });
-  expect(screen.getAllByRole("textbox")).toHaveLength(4);
+  expect(screen.getAllByRole("textbox")).toHaveLength(2);
   expect(field).toHaveValue("R$ 5,59");
   fireEvent.change(field, { target: { value: "5,40" } });
   expect(button("Aplicar")).toBeDisabled();
   await screen.findByText(/US\$ 30.5886.*5.40.*Manual/);
+  expect(screen.getByRole("textbox", { name: /#3.*URA/ })).toHaveValue(
+    "R$ 5,59",
+  );
+  expect(field).toHaveValue("R$ 5,40");
+  expect(screen.getByText(/US\$ 30.5886.*5.59.*CHTR/)).toBeInTheDocument();
   fireEvent.click(button("Aplicar"));
   await waitFor(() => expect(submit).toHaveBeenCalledTimes(3));
   expect(submit.mock.calls.map(([fd]) => fd.get("dry_run"))).toEqual([
@@ -207,12 +201,7 @@ it("edits one Inter rate per symbol, date and side and applies the reviewed rate
   ]);
   for (const [fd] of submit.mock.calls.slice(1)) {
     expect(JSON.parse(String(fd.get("rate_overrides")))).toEqual([
-      {
-        code: "URA",
-        action: "BUY",
-        operation_date: "2026-12-23",
-        rate: "5.40",
-      },
+      { fill_id: 4, rate: "5.40" },
     ]);
   }
 });

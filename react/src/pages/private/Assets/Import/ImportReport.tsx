@@ -93,8 +93,9 @@ const TX_ACTION_LABELS: Record<string, string> = {
 // "Compra 100 @ 21.71 em 11/06/2026"
 const formatTransaction = (tx: ImportTransaction): string => {
   const action = TX_ACTION_LABELS[tx.action] ?? tx.action;
+  const fill = tx.fill_id ? `#${tx.fill_id} · ` : "";
   if (tx.current_currency_conversion_rate) {
-    return `${action} ${tx.quantity} @ US$ ${tx.price} em ${formatDateBr(tx.operation_date)} · Dólar R$ ${tx.current_currency_conversion_rate} (${tx.rate_source})`;
+    return `${fill}${action} ${tx.quantity} @ US$ ${tx.price} em ${formatDateBr(tx.operation_date)} · Dólar R$ ${tx.current_currency_conversion_rate} (${tx.rate_source})`;
   }
   return `${action} ${tx.quantity} @ ${tx.price} em ${formatDateBr(tx.operation_date)}`;
 };
@@ -134,6 +135,8 @@ const detailText = (entry: ImportActionEntry): string => {
   if (entry.action === "price_skipped") return entry.reason ?? "";
   if (entry.action === ALREADY_EXISTS) return entry.reason ?? "";
   if (entry.action === "unsupported_event") return entry.reason ?? "";
+  if (entry.action === "error" && entry.transaction?.fill_id)
+    return `#${entry.transaction.fill_id} · ${entry.reason ?? ""}`;
   if (entry.action === "error") return entry.reason ?? "";
   if (entry.action === "income_created" && entry.income)
     return formatIncome(entry.income);

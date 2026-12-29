@@ -111,9 +111,9 @@ Keep the source links, article numbers and short Portuguese excerpts beside the 
 
 **Files:** Create `integrations/inter/import_service.py` and `tests/integrations/test__inter_import_api.py`. Modify `serializers.py` and `views.py`.
 
-**Interface:** `run_inter_import(*, user_id: int, file: UploadedFile, dry_run: bool, rate_overrides: TradeRates | None = None) -> dict`. Multipart `POST assets/inter_import` takes one `file`, a required `dry_run` and optional `rate_overrides` as a JSON array. Return the B3 result shape with `reports.negociacoes.actions`.
+**Interface:** `run_inter_import(*, user_id: int, file: UploadedFile, dry_run: bool, rate_overrides: dict[int, TradeRate] | None = None) -> dict`. Multipart `POST assets/inter_import` takes one `file`, a required `dry_run` and optional `rate_overrides` as a JSON array. Return the B3 result shape with `reports.negociacoes.actions`.
 
-- [x] Validate manual rates with DRF and apply each rate to matching new fills by symbol, date and side. Test partial fills, missing PTAX, retries, preview rollback and independent historical IRPF rates.
+- [x] Validate manual rates with DRF and apply each rate to one PDF execution by `fill_id`. Test identical executions, partial fills, missing PTAX, retries, preview rollback and independent historical IRPF rates.
 - [ ] Build the authenticated API tests from `tests/integrations/test__b3_import_api.py`. With the clock after the example trade date, assert seven creation actions on preview, no persisted changes, seven saved fills on apply and no creations on retry. Verify asset balances, read models, closed operations and the rate saved for each transaction.
 - [ ] Cover multiple uploads under the same key, unreadable PDFs, a missing symbol, a rejected sale with a known rate, a saved match between preview and apply and an unexpected failure after the first write. Assert HTTP 400 for file errors, row outcomes for domain errors and complete rollback for the unexpected failure.
 - [ ] Run `uv run pytest variable_income_assets/tests/integrations/test__inter_import_api.py -q` and confirm the missing action.
@@ -127,7 +127,7 @@ Keep the source links, article numbers and short Portuguese excerpts beside the 
 
 **Interface:** `importInter(formData: FormData): Promise<ImportResponse>` and `InterImportDrawer({ open, onClose }: { open: boolean; onClose: () => void })`. Use task 6's response.
 
-- [x] Add one rate input per symbol, date and side to the Inter preview. Refresh the preview after edits, allow restoring defaults and clear edits when returning to file selection.
+- [x] Add one rate input per transaction to the Inter preview. Refresh the preview after edits, allow restoring defaults and clear edits when returning to file selection.
 - [ ] In Vitest and jsdom, test single-file selection and drop, rejection of multiple PDFs, network errors, pending buttons, **Voltar**, replacement, preview and apply. Assert `formData.get("dry_run")` equals `"true"` then `"false"`. Only apply refreshes assets, transactions, reports and indicators.
 - [ ] Run `yarn vitest run src/pages/private/Assets/Import/TradeImportDialog.test.tsx` and confirm the missing component.
 - [ ] Place **Importar Inter** beside **Importar B3**. Pass `accept=".pdf"` and `multiple={false}` to the shared drop area, defaulting to multiple for B3. Follow the two-step dialog and use the existing report. Add optional transaction detail fields from task 4. Show USD price, rate and source only when supplied. Keep B3 formatting and the **Ignorado** and **Erro** labels.

@@ -7,7 +7,7 @@ import Typography from "@mui/material/Typography";
 
 import { NumberFormat } from "../../../../design-system";
 import type { ImportResponse } from "../Import/types";
-import { rateGroups, type RateEdits, validRate } from "./rates";
+import { type RateEdits, validRate } from "./rates";
 
 export default function RateEditor({
   response,
@@ -20,54 +20,53 @@ export default function RateEditor({
   onChange: (edits: RateEdits) => void;
   disabled: boolean;
 }) {
-  const groups = rateGroups(response);
-  if (!groups.size) return null;
+  const rows = response.reports.negociacoes?.actions ?? [];
+  if (!rows.some((row) => row.transaction?.fill_id)) return null;
 
   return (
     <Stack spacing={2} mb={3}>
       <Typography variant="subtitle1">Cotação do dólar na carteira</Typography>
       <Stack direction="row" flexWrap="wrap" gap={2}>
-        {Array.from(groups, ([key, tx]) => {
-          const { code, action, operation_date } = tx;
+        {rows.map(({ code, transaction: tx }) => {
+          if (!tx?.fill_id) return null;
+          const { fill_id, action, operation_date } = tx;
           const date = operation_date.split("-").reverse().join("/");
           const label = [
+            `#${fill_id}`,
             code,
             action === "BUY" ? "Compra" : "Venda",
             date,
           ].join(" · ");
-          const edit = edits[key];
-          const invalid = !!edit && !validRate(edit.rate);
+          const edit = edits[fill_id];
+          const invalid = edit !== undefined && !validRate(edit);
+          const source =
+            edit !== undefined
+              ? "Manual"
+              : (tx.rate_source ?? "Cotação indisponível");
           const restore = () => {
             const next = { ...edits };
-            delete next[key];
+            delete next[fill_id];
             onChange(next);
           };
           return (
             <TextField
-              key={key}
+              key={fill_id}
               label={label}
-              sx={{ width: { xs: "100%", sm: 260 } }}
+              sx={{ width: { xs: "100%", sm: 300 } }}
               size="small"
               disabled={disabled}
-              value={edit?.rate ?? tx.current_currency_conversion_rate ?? ""}
+              value={edit ?? tx.current_currency_conversion_rate ?? ""}
               onChange={(event) =>
                 onChange({
                   ...edits,
-                  [key]: {
-                    code,
-                    action,
-                    operation_date,
-                    rate: String(event.target.value ?? ""),
-                  },
+                  [fill_id]: String(event.target.value ?? ""),
                 })
               }
               error={invalid}
               helperText={
                 invalid
                   ? "Informe de R$ 1,01 a R$ 999.999,99"
-                  : edit
-                    ? "Manual"
-                    : (tx.rate_source ?? "Cotação indisponível")
+                  : `${tx.quantity} × US$ ${tx.price} · ${source}`
               }
               InputLabelProps={{ shrink: true }}
               InputProps={{
@@ -77,7 +76,7 @@ export default function RateEditor({
                   decimalScale: 2,
                   fixedDecimalScale: true,
                 },
-                endAdornment: edit && (
+                endAdornment: edit !== undefined && (
                   <InputAdornment position="end">
                     <IconButton
                       size="small"

@@ -14,7 +14,7 @@ from .domain import commands
 from .domain.exceptions import ValidationError as DomainValidationError
 from .domain.models import Asset as AssetDomainModel
 from .domain.models import TransactionDTO
-from .integrations.trades.schemas import TradeRate, TradeRates
+from .integrations.trades.schemas import TradeRate
 from .models import (
     Asset,
     AssetMetaData,
@@ -723,11 +723,7 @@ B3_MAX_UPLOAD_BYTES = 10 * 1024 * 1024  # 10 MB
 
 
 class InterRateOverrideSerializer(serializers.Serializer):
-    code = serializers.CharField(max_length=100)
-    action = serializers.ChoiceField(
-        choices=[choices.TransactionActions.buy, choices.TransactionActions.sell]
-    )
-    operation_date = serializers.DateField(input_formats=["iso-8601"])
+    fill_id = serializers.IntegerField(min_value=1)
     rate = serializers.DecimalField(max_digits=8, decimal_places=2, min_value=Decimal("1.01"))
 
 
@@ -736,15 +732,15 @@ class InterImportSerializer(serializers.Serializer):
     dry_run = serializers.BooleanField()
     rate_overrides = serializers.JSONField(required=False)
 
-    def validate_rate_overrides(self, value) -> TradeRates:
+    def validate_rate_overrides(self, value) -> dict[int, TradeRate]:
         rows = InterRateOverrideSerializer(data=value, many=True)
         rows.is_valid(raise_exception=True)
-        rates: TradeRates = {}
+        rates: dict[int, TradeRate] = {}
         for row in rows.validated_data:
-            key = row["code"], row["operation_date"], row["action"]
+            key = row["fill_id"]
             if key in rates:
                 raise serializers.ValidationError(
-                    "Informe uma única cotação por ativo, data e operação."
+                    "Informe uma única cotação por negociação."
                 )
             rates[key] = TradeRate(row["rate"], "Manual")
         return rates

@@ -7,7 +7,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from ...choices import TransactionActions
 from ...models import Asset, Transaction
 from .. import ptax
-from ..trades.schemas import Trade, TradeRate, TradeRates
+from ..trades.schemas import Trade, TradeFill, TradeRate, TradeRates
 
 _CENT = Decimal("0.01")
 
@@ -37,26 +37,23 @@ class _Position:
 
 
 def daily_portfolio_rates(
-    *, assets: dict[str, Asset], fills: list[Trade], rate_overrides: TradeRates | None = None
+    *, assets: dict[str, Asset], fills: list[Trade]
 ) -> Iterator[tuple[list[Trade], TradeRates]]:
     """Apply each group before requesting the next so only successful writes carry forward."""
     positions = {code: _Position() for code in assets}
     codes = {a.pk: a.code for a in assets.values()}
     by_day = defaultdict(list)
-    overrides = rate_overrides or {}
     automatic_buyers = defaultdict(set)
-    manual_rates: dict[date, TradeRates] = defaultdict(dict)
     missing = set()
     for fill in sorted(fills, key=lambda f: f.operation_date):
-        key = fill.code, fill.operation_date, fill.action
         # Report a missing symbol once, even if it appears on several dates.
         if fill.code not in assets:
             if fill.code in missing:
                 continue
             missing.add(fill.code)
-        elif key in overrides:
-            manual_rates[fill.operation_date][key] = overrides[key]
-        elif fill.action == TransactionActions.buy:
+        elif fill.action == TransactionActions.buy and not (
+            isinstance(fill, TradeFill) and fill.rate_override is not None
+        ):
             automatic_buyers[fill.operation_date].add(fill.code)
         by_day[fill.operation_date].append(fill)
 
@@ -109,6 +106,4 @@ def daily_portfolio_rates(
             for code in buyers:
                 rates[code, day, TransactionActions.buy] = buy
 
-        # Apply manual sale rates after pricing purchases from the opening basis.
-        rates.update(manual_rates[day])
         yield group, rates

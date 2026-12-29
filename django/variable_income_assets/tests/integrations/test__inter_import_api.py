@@ -44,7 +44,7 @@ def portfolio(user, monkeypatch):
     return assets
 
 
-URA_BUY = {"code": "URA", "operation_date": DAY.isoformat(), "action": "BUY", "rate": "5.40"}
+URA_BUY = {"fill_id": 4, "rate": "5.40"}
 
 
 def upload(client, preview=False, overrides=None):
@@ -85,7 +85,7 @@ def test_preview_apply_and_retry(client, portfolio, monkeypatch):
     assert upload(client) == []
 
 
-def test_override_applies_only_to_matching_fills(client, portfolio):
+def test_override_applies_only_to_one_execution(client, portfolio):
     before = snapshot()
     preview = upload(client, True, [URA_BUY])
     assert snapshot() == before
@@ -93,7 +93,9 @@ def test_override_applies_only_to_matching_fills(client, portfolio):
     assert len(preview) == 7
     for row in preview:
         tx = row["transaction"]
-        manual = row["code"] == "URA"
+        manual = tx["fill_id"] == URA_BUY["fill_id"]
+        if manual:
+            assert row["code"] == "URA" and tx["quantity"] == "12"
         assert tx["current_currency_conversion_rate"] == ("5.40" if manual else "5.59")
         assert tx["rate_source"] == ("Manual" if manual else "CHTR")
     assert (
@@ -102,21 +104,27 @@ def test_override_applies_only_to_matching_fills(client, portfolio):
             operation_date=DAY,
             current_currency_conversion_rate=Decimal("5.40"),
         ).count()
-        == 3
+        == 1
     )
     assert upload(client, overrides=[dict(URA_BUY, rate="6.00")]) == []
 
 
-def test_override_is_specific_to_date_and_action(client, portfolio, monkeypatch):
-    prior = date(2026, 12, 22)
-    rows = [fill("URA", "BUY", 1, prior), fill("URA", "SELL", 1), fill("URA", "BUY", 1)]
+def test_distinct_overrides_on_identical_executions(client, portfolio, monkeypatch):
+    rows = [fill("URA", "BUY", 1), fill("URA", "SELL", 1), fill("URA", "BUY", 1)]
     monkeypatch.setattr(import_service, "parse_confirmation", lambda pdf: rows)
-    monkeypatch.setattr(
-        ptax, "fetch_daily_ptax", lambda days: {prior: ptax.DailyPtax(Decimal("5.37"), None)}
-    )
-    for action, expected in [("BUY", ["5.37", "5.37", "5.40"]), ("SELL", ["5.37", "5.40", "5.37"])]:
-        preview = upload(client, True, [dict(URA_BUY, action=action)])
-        assert [r["transaction"]["current_currency_conversion_rate"] for r in preview] == expected
+    edits = [{"fill_id": 2, "rate": "5.10"}, {"fill_id": 3, "rate": "5.40"}]
+    preview = upload(client, True, edits)
+    assert [r["transaction"]["current_currency_conversion_rate"] for r in preview] == [
+        "5.37",
+        "5.10",
+        "5.40",
+    ]
+    assert preview == upload(client, overrides=edits)
+    assert list(
+        Transaction.objects.filter(asset=portfolio["URA"], operation_date=DAY)
+        .order_by("pk")
+        .values_list("current_currency_conversion_rate", flat=True)
+    ) == [Decimal("5.37"), Decimal("5.10"), Decimal("5.40")]
 
 
 def test_manual_rate_resolves_missing_ptax(client, portfolio, monkeypatch):
@@ -124,13 +132,20 @@ def test_manual_rate_resolves_missing_ptax(client, portfolio, monkeypatch):
     monkeypatch.setattr(ptax, "fetch_daily_ptax", lambda days: {})
     assert upload(client, True)[0]["action"] == "error"
     monkeypatch.setattr(ptax, "fetch_daily_ptax", lambda days: pytest.fail("unexpected PTAX"))
-    preview = upload(client, True, [URA_BUY])
+    edits = [{"fill_id": 1, "rate": "5.40"}]
+    preview = upload(client, True, edits)
     assert preview[0]["action"] == "transaction_created"
-    assert preview == upload(client, overrides=[URA_BUY])
+    assert preview == upload(client, overrides=edits)
 
 
 @pytest.mark.parametrize(
-    "overrides", [[dict(URA_BUY, rate="1")], [dict(URA_BUY, rate="5.401")], [URA_BUY, URA_BUY]]
+    "overrides",
+    [
+        [dict(URA_BUY, rate="1")],
+        [dict(URA_BUY, rate="5.401")],
+        [URA_BUY, URA_BUY],
+        [dict(URA_BUY, fill_id=8)],
+    ],
 )
 def test_bad_override_cannot_write(client, portfolio, overrides):
     before = snapshot()
@@ -162,7 +177,7 @@ def test_missing_symbol_and_oversell(client, portfolio):
 
 
 def test_apply_rechecks_saved_keys(client, portfolio):
-    assert len(upload(client, True)) == 7
+    assert len(upload(client, True, [URA_BUY])) == 7
     TransactionFactory(
         asset=portfolio["CHTR"],
         action="SELL",
@@ -171,7 +186,13 @@ def test_apply_rechecks_saved_keys(client, portfolio):
         operation_date=DAY,
         current_currency_conversion_rate=Decimal("5.59"),
     )
-    assert len(upload(client)) == 6
+    result = upload(client, overrides=[URA_BUY])
+    assert len(result) == 6
+    assert [
+        row["transaction"]["quantity"]
+        for row in result
+        if row["transaction"]["rate_source"] == "Manual"
+    ] == ["12"]
     assert Transaction.objects.filter(operation_date=DAY).count() == 7
 
 

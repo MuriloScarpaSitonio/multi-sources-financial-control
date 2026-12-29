@@ -4,22 +4,32 @@ from django.db import transaction
 
 from ...choices import Currencies
 from ..trades.handlers import apply_trades, trade_assets
-from ..trades.schemas import TradeRates
-from .parser import parse_confirmation
+from ..trades.schemas import TradeFill, TradeRate
+from .parser import InterParserError, parse_confirmation
 from .rates import daily_portfolio_rates
 
 
 def run_inter_import(
-    *, user_id: int, file: UploadedFile, dry_run: bool, rate_overrides: TradeRates | None = None
+    *,
+    user_id: int,
+    file: UploadedFile,
+    dry_run: bool,
+    rate_overrides: dict[int, TradeRate] | None = None,
 ) -> dict:
-    fills = parse_confirmation(file.read())
+    trades = parse_confirmation(file.read())
+    overrides = rate_overrides or {}
+    if any(fill_id > len(trades) for fill_id in overrides):
+        raise InterParserError("A cotação informada não corresponde a uma negociação do PDF.")
+    # Number executions before sorting, grouping or skipping already saved trades.
+    fills = [
+        TradeFill(**trade.model_dump(), fill_id=i, rate_override=overrides.get(i))
+        for i, trade in enumerate(trades, start=1)
+    ]
     user = get_user_model().objects.get(pk=user_id)
     actions = []
     with transaction.atomic():
         assets = trade_assets(user_id, {row.code for row in fills}, currency=Currencies.dollar)
-        for rows, rates in daily_portfolio_rates(
-            assets=assets, fills=fills, rate_overrides=rate_overrides
-        ):
+        for rows, rates in daily_portfolio_rates(assets=assets, fills=fills):
             actions.extend(
                 apply_trades(
                     user=user,
