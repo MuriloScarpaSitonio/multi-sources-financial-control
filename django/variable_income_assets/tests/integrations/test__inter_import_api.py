@@ -1,0 +1,161 @@
+from datetime import date
+from decimal import Decimal
+
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.utils import timezone
+
+import pytest
+from rest_framework.test import APIClient
+
+from config.settings.base import BASE_API_URL
+
+from ...integrations import ptax
+from ...integrations.b3 import handlers
+from ...irpf_usd import build_usd_report
+from ...models import AssetClosedOperation, AssetReadModel, Transaction
+from ...service_layer.tasks import upsert_asset_read_model
+from ..conftest import AssetMetaDataFactory, TransactionFactory
+from .test__inter_parser import PDF
+from .test__inter_rates import DAY, holding
+
+pytestmark = pytest.mark.django_db
+URL = f"/{BASE_API_URL}assets/inter_import"
+
+
+@pytest.fixture
+def portfolio(user):
+    assets = {}
+    for code, rate in (("CHTR", "5.59"), ("URA", "5.37"), ("NXE", "5.11")):
+        asset = holding(user, code, rate)
+        if code == "CHTR":
+            Transaction.objects.filter(asset=asset).update(quantity=Decimal("7.35123642"))
+        AssetMetaDataFactory(
+            code=code,
+            type=asset.type,
+            currency=asset.currency,
+            current_price=21,
+            current_price_updated_at=timezone.now(),
+        )
+        upsert_asset_read_model(asset_id=asset.pk)
+        assets[code] = asset
+    return assets
+
+
+def upload(client, preview=False):
+    response = client.post(
+        URL,
+        {"dry_run": preview, "file": SimpleUploadedFile("trades.pdf", PDF.read_bytes())},
+        format="multipart",
+    )
+    assert response.status_code == 200, response.content[:200]
+    assert response.data["dry_run"] is preview
+    return response.data["reports"]["negociacoes"]["actions"]
+
+
+def snapshot():
+    return [
+        list(model.objects.order_by("pk").values())
+        for model in (Transaction, AssetClosedOperation, AssetReadModel)
+    ]
+
+
+def test_preview_apply_and_retry(client, portfolio, monkeypatch):
+    monkeypatch.setattr(ptax, "fetch_daily_ptax", lambda days: pytest.fail("unexpected PTAX"))
+    before = snapshot()
+    preview = upload(client, True)
+    assert [r["action"] for r in preview] == ["transaction_created"] * 7
+    assert before == snapshot()
+    result = upload(client)
+    assert result == preview
+    assert (
+        Transaction.objects.filter(
+            operation_date=DAY, current_currency_conversion_rate=Decimal("5.59")
+        ).count()
+        == 7
+    )
+    assert AssetClosedOperation.objects.filter(asset=portfolio["CHTR"]).count() == 1
+    assert AssetReadModel.objects.get(
+        write_model_pk=portfolio["URA"].pk
+    ).quantity_balance == Decimal("42.6919179")
+    assert upload(client) == []
+
+
+def test_missing_symbol_and_oversell(client, portfolio):
+    portfolio["NXE"].delete()
+    Transaction.objects.filter(asset=portfolio["CHTR"]).update(quantity=Decimal("0.1"))
+    actions = upload(client)
+    assert [r["action"] for r in actions] == [
+        "error",
+        "error",
+        "transaction_created",
+        "transaction_created",
+        "transaction_created",
+        "skipped",
+    ]
+
+
+def test_apply_rechecks_saved_keys(client, portfolio):
+    assert len(upload(client, True)) == 7
+    TransactionFactory(
+        asset=portfolio["CHTR"],
+        action="SELL",
+        price=Decimal("176.841"),
+        quantity=7,
+        operation_date=DAY,
+        current_currency_conversion_rate=Decimal("5.59"),
+    )
+    assert len(upload(client)) == 6
+    assert Transaction.objects.filter(operation_date=DAY).count() == 7
+
+
+def test_unexpected_failure_rolls_back(client, portfolio, monkeypatch):
+    before = snapshot()
+    create = handlers._create_transaction
+
+    def fail(**kwargs):
+        create(**kwargs)
+        raise RuntimeError("stop")
+
+    monkeypatch.setattr(handlers, "_create_transaction", fail)
+    with pytest.raises(RuntimeError, match="stop"):
+        upload(client)
+    assert before == snapshot()
+
+
+def test_invalid_upload(client):
+    for files in ([b"bad"], [PDF.read_bytes()] * 2):
+        response = client.post(
+            URL,
+            {"file": [SimpleUploadedFile("a.pdf", b) for b in files], "dry_run": False},
+            format="multipart",
+        )
+        assert response.status_code == 400
+    assert APIClient().post(URL, {}).status_code in (401, 403)
+
+
+def test_inter_report_uses_ptax_without_changing_portfolio(user, client, portfolio, monkeypatch):
+    upload(client)
+    before = snapshot()
+
+    def fetch(days):
+        assert DAY in days and date(2026, 12, 24) not in days
+        return {d: ptax.DailyPtax(Decimal("5.1234"), Decimal("5.3333")) for d in days}
+
+    monkeypatch.setattr(ptax, "fetch_daily_ptax", fetch)
+    for _ in range(2):
+        report = build_usd_report(user_pk=user.pk, year=2026)
+        assert report.sales[portfolio["CHTR"].pk, 12].proceeds == Decimal("7.35123642") * Decimal(
+            "176.841"
+        ) * Decimal("5.3333")
+        ura = report.positions[portfolio["URA"].pk]
+        assert ura.brl == ura.usd * Decimal("5.1234")
+    assert snapshot() == before
+
+
+def test_missing_dry_run_cannot_write(client, portfolio):
+    before = snapshot()
+    response = client.post(
+        URL, {"file": SimpleUploadedFile("a.pdf", PDF.read_bytes())}, format="multipart"
+    )
+    assert response.status_code == 400
+    assert snapshot() == before

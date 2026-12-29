@@ -713,6 +713,17 @@ B3_IMPORT_OPERATIONS = ("negociacoes", "renda_fixa", "tesouro", "proventos")
 B3_MAX_UPLOAD_BYTES = 10 * 1024 * 1024  # 10 MB
 
 
+class InterImportSerializer(serializers.Serializer):
+    file = serializers.FileField()
+    dry_run = serializers.BooleanField()
+
+    def validate(self, attrs):
+        # Multipart BooleanField treats a missing checkbox as False (apply).
+        if "dry_run" not in self.initial_data:
+            raise serializers.ValidationError({"dry_run": "Informe se é uma pré-visualização."})
+        return attrs
+
+
 class B3ImportSerializer(serializers.Serializer):
     operations = serializers.ListField(
         child=serializers.ChoiceField(choices=B3_IMPORT_OPERATIONS), allow_empty=False
