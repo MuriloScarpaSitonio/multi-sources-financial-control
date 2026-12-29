@@ -40,6 +40,7 @@ import { assetsFilterConfig } from "../../filterConfig";
 import NewTransactionDrawer from "../../../Transactions/components/NewTransactionDrawer";
 import CreateOrEditIncomeDrawer from "../../../Incomes/components/CreateOrEditIncomeDrawer";
 import { SearchBar } from "../../../components";
+import InterImportDrawer from "../../ImportInter";
 import B3ImportDrawer from "../../ImportB3";
 
 const TopToolBarExtraActionsMenu = ({ table }: { table: DataTable<Row> }) => {
@@ -97,6 +98,7 @@ const TopToolBar = ({
   const [anchorEl, setAnchorEl] = useState<null | HTMLElement>(null);
   const [openTransactionDrawer, setOpenTransactionDrawer] = useState(false);
   const [openIncomeDrawer, setOpenIncomeDrawer] = useState(false);
+  const [openInterImportDrawer, setOpenInterImportDrawer] = useState(false);
   const [openB3ImportDrawer, setOpenB3ImportDrawer] = useState(false);
 
   return (
@@ -109,7 +111,7 @@ const TopToolBar = ({
           backgroundColor: getColor(Colors.neutral900),
         }}
       >
-        <Grid item xs={6}>
+        <Grid item xs={12} lg={4}>
           <SearchBar
             search={search}
             placeholder="Pesquisar por código"
@@ -117,8 +119,8 @@ const TopToolBar = ({
             setPagination={setPagination}
           />
         </Grid>
-        <Grid container item xs={6} justifyContent="flex-end">
-          <Stack direction="row" spacing={1}>
+        <Grid container item xs={12} lg={8} justifyContent="flex-end">
+          <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
             <Button
               startIcon={<AddIcon />}
               size="large"
@@ -142,6 +144,14 @@ const TopToolBar = ({
               onClick={() => setOpenB3ImportDrawer(true)}
             >
               Importar B3
+            </Button>
+            <Button
+              variant="neutral"
+              startIcon={<UploadFileIcon />}
+              size="large"
+              onClick={() => setOpenInterImportDrawer(true)}
+            >
+              Importar Inter
             </Button>
             <Button
               variant="neutral"
@@ -176,6 +186,10 @@ const TopToolBar = ({
         open={openIncomeDrawer}
         onClose={() => setOpenIncomeDrawer(false)}
         variant="asset"
+      />
+      <InterImportDrawer
+        open={openInterImportDrawer}
+        onClose={() => setOpenInterImportDrawer(false)}
       />
       <B3ImportDrawer
         open={openB3ImportDrawer}

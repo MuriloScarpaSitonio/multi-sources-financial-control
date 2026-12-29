@@ -93,6 +93,9 @@ const TX_ACTION_LABELS: Record<string, string> = {
 // "Compra 100 @ 21.71 em 11/06/2026"
 const formatTransaction = (tx: B3Transaction): string => {
   const action = TX_ACTION_LABELS[tx.action] ?? tx.action;
+  if (tx.current_currency_conversion_rate) {
+    return `${action} ${tx.quantity} @ US$ ${tx.price} em ${formatDateBr(tx.operation_date)} · Dólar R$ ${tx.current_currency_conversion_rate} (${tx.rate_source})`;
+  }
   return `${action} ${tx.quantity} @ ${tx.price} em ${formatDateBr(tx.operation_date)}`;
 };
 

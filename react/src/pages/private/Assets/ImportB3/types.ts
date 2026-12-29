@@ -5,6 +5,8 @@ export type B3Operation =
   | "proventos";
 
 export type B3Transaction = {
+  current_currency_conversion_rate?: string;
+  rate_source?: string;
   action: string;
   price: string;
   quantity: string;
