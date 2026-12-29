@@ -1,3 +1,4 @@
+import json
 from datetime import date
 from decimal import Decimal
 
@@ -43,12 +44,14 @@ def portfolio(user, monkeypatch):
     return assets
 
 
-def upload(client, preview=False):
-    response = client.post(
-        URL,
-        {"dry_run": preview, "file": SimpleUploadedFile("trades.pdf", PDF.read_bytes())},
-        format="multipart",
-    )
+URA_BUY = {"code": "URA", "operation_date": DAY.isoformat(), "action": "BUY", "rate": "5.40"}
+
+
+def upload(client, preview=False, overrides=None):
+    data = {"dry_run": preview, "file": SimpleUploadedFile("trades.pdf", PDF.read_bytes())}
+    if overrides is not None:
+        data["rate_overrides"] = json.dumps(overrides)
+    response = client.post(URL, data, format="multipart")
     assert response.status_code == 200, response.content[:200]
     assert response.data["dry_run"] is preview
     return response.data["reports"]["negociacoes"]["actions"]
@@ -80,6 +83,68 @@ def test_preview_apply_and_retry(client, portfolio, monkeypatch):
         write_model_pk=portfolio["URA"].pk
     ).quantity_balance == Decimal("42.6919179")
     assert upload(client) == []
+
+
+def test_override_applies_only_to_matching_fills(client, portfolio):
+    before = snapshot()
+    preview = upload(client, True, [URA_BUY])
+    assert snapshot() == before
+    assert preview == upload(client, overrides=[URA_BUY])
+    assert len(preview) == 7
+    for row in preview:
+        tx = row["transaction"]
+        manual = row["code"] == "URA"
+        assert tx["current_currency_conversion_rate"] == ("5.40" if manual else "5.59")
+        assert tx["rate_source"] == ("Manual" if manual else "CHTR")
+    assert (
+        Transaction.objects.filter(
+            asset=portfolio["URA"],
+            operation_date=DAY,
+            current_currency_conversion_rate=Decimal("5.40"),
+        ).count()
+        == 3
+    )
+    assert upload(client, overrides=[dict(URA_BUY, rate="6.00")]) == []
+
+
+def test_override_is_specific_to_date_and_action(client, portfolio, monkeypatch):
+    prior = date(2026, 12, 22)
+    rows = [fill("URA", "BUY", 1, prior), fill("URA", "SELL", 1), fill("URA", "BUY", 1)]
+    monkeypatch.setattr(import_service, "parse_confirmation", lambda pdf: rows)
+    monkeypatch.setattr(
+        ptax, "fetch_daily_ptax", lambda days: {prior: ptax.DailyPtax(Decimal("5.37"), None)}
+    )
+    for action, expected in [("BUY", ["5.37", "5.37", "5.40"]), ("SELL", ["5.37", "5.40", "5.37"])]:
+        preview = upload(client, True, [dict(URA_BUY, action=action)])
+        assert [r["transaction"]["current_currency_conversion_rate"] for r in preview] == expected
+
+
+def test_manual_rate_resolves_missing_ptax(client, portfolio, monkeypatch):
+    monkeypatch.setattr(import_service, "parse_confirmation", lambda pdf: [fill("URA", "BUY", 1)])
+    monkeypatch.setattr(ptax, "fetch_daily_ptax", lambda days: {})
+    assert upload(client, True)[0]["action"] == "error"
+    monkeypatch.setattr(ptax, "fetch_daily_ptax", lambda days: pytest.fail("unexpected PTAX"))
+    preview = upload(client, True, [URA_BUY])
+    assert preview[0]["action"] == "transaction_created"
+    assert preview == upload(client, overrides=[URA_BUY])
+
+
+@pytest.mark.parametrize(
+    "overrides", [[dict(URA_BUY, rate="1")], [dict(URA_BUY, rate="5.401")], [URA_BUY, URA_BUY]]
+)
+def test_bad_override_cannot_write(client, portfolio, overrides):
+    before = snapshot()
+    response = client.post(
+        URL,
+        {
+            "dry_run": False,
+            "file": SimpleUploadedFile("a.pdf", PDF.read_bytes()),
+            "rate_overrides": json.dumps(overrides),
+        },
+        format="multipart",
+    )
+    assert response.status_code == 400
+    assert snapshot() == before
 
 
 def test_missing_symbol_and_oversell(client, portfolio):
@@ -136,7 +201,7 @@ def test_invalid_upload(client):
 
 
 def test_inter_report_uses_ptax_without_changing_portfolio(user, client, portfolio, monkeypatch):
-    upload(client)
+    upload(client, overrides=[URA_BUY])
     before = snapshot()
 
     def fetch(days):

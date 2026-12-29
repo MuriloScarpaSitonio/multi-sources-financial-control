@@ -147,4 +147,142 @@ it("keeps B3 workbook selection and its existing multipart fields", async () => 
   expect(data.getAll("operations")).toEqual(["negociacoes"]);
   expect(data.get("dry_run")).toBe("true");
   expect(importInter).not.toHaveBeenCalled();
+  expect(screen.queryByRole("textbox", { name: /URA/ })).toBeNull();
+});
+
+it("edits one Inter rate per symbol, date and side and applies the reviewed rate", async () => {
+  const row = preview.reports.negociacoes.actions[0];
+  const actions = [
+    row,
+    row,
+    { ...row, code: "NXE" },
+    { ...row, transaction: { ...row.transaction, action: "SELL" } },
+    {
+      ...row,
+      transaction: { ...row.transaction, operation_date: "2026-12-24" },
+    },
+  ];
+  const submit = vi
+    .mocked(importInter)
+    .mockResolvedValueOnce({
+      dry_run: true,
+      reports: { negociacoes: { dry_run: true, actions } },
+    })
+    .mockResolvedValueOnce({
+      dry_run: true,
+      reports: {
+        negociacoes: {
+          dry_run: true,
+          actions: [
+            {
+              ...row,
+              transaction: {
+                ...row.transaction,
+                current_currency_conversion_rate: "5.40",
+                rate_source: "Manual",
+              },
+            },
+          ],
+        },
+      },
+    })
+    .mockResolvedValueOnce({ dry_run: false, reports: {} });
+  setup();
+  fireEvent.change(input(), { target: { files: [pdf("trades.pdf")] } });
+  fireEvent.click(button("Pré-visualizar"));
+  const field = await screen.findByRole("textbox", {
+    name: /URA.*Compra.*23\/12\/2026/,
+  });
+  expect(screen.getAllByRole("textbox")).toHaveLength(4);
+  expect(field).toHaveValue("R$ 5,59");
+  fireEvent.change(field, { target: { value: "5,40" } });
+  expect(button("Aplicar")).toBeDisabled();
+  await screen.findByText(/US\$ 30.5886.*5.40.*Manual/);
+  fireEvent.click(button("Aplicar"));
+  await waitFor(() => expect(submit).toHaveBeenCalledTimes(3));
+  expect(submit.mock.calls.map(([fd]) => fd.get("dry_run"))).toEqual([
+    "true",
+    "true",
+    "false",
+  ]);
+  for (const [fd] of submit.mock.calls.slice(1)) {
+    expect(JSON.parse(String(fd.get("rate_overrides")))).toEqual([
+      {
+        code: "URA",
+        action: "BUY",
+        operation_date: "2026-12-23",
+        rate: "5.40",
+      },
+    ]);
+  }
+});
+
+it("allows filling a missing quote and undoing the edit", async () => {
+  const row = preview.reports.negociacoes.actions[0];
+  const missing = {
+    ...row,
+    action: "error",
+    reason: "PTAX indisponível",
+    transaction: {
+      ...row.transaction,
+      current_currency_conversion_rate: undefined,
+      rate_source: undefined,
+    },
+  };
+  vi.mocked(importInter)
+    .mockResolvedValueOnce({
+      dry_run: true,
+      reports: { negociacoes: { dry_run: true, actions: [missing] } },
+    })
+    .mockResolvedValueOnce(preview);
+  setup();
+  fireEvent.change(input(), { target: { files: [pdf("trades.pdf")] } });
+  fireEvent.click(button("Pré-visualizar"));
+  const field = await screen.findByRole("textbox", { name: /URA.*Compra/ });
+  expect(field).toHaveValue("");
+  fireEvent.change(field, { target: { value: "1" } });
+  expect(button("Aplicar")).toBeDisabled();
+  fireEvent.change(field, { target: { value: "5,59" } });
+  await screen.findByText(/US\$ 30.5886.*5.59/);
+  expect(button("Aplicar")).toBeEnabled();
+  fireEvent.click(screen.getByRole("button", { name: /Restaurar.*URA/ }));
+  expect(field).toHaveValue("");
+  expect(screen.getByText(/PTAX indisponível/)).toBeInTheDocument();
+});
+
+it("discards edits on back and ignores a late response for the old PDF", async () => {
+  let resolve!: (result: typeof preview) => void;
+  const submit = vi
+    .mocked(importInter)
+    .mockResolvedValueOnce(preview)
+    .mockImplementationOnce(
+      () =>
+        new Promise((done) => {
+          resolve = done;
+        }),
+    )
+    .mockResolvedValueOnce(preview)
+    .mockResolvedValueOnce({ dry_run: false, reports: {} });
+  setup();
+  fireEvent.change(input(), { target: { files: [pdf("a.pdf")] } });
+  fireEvent.click(button("Pré-visualizar"));
+  const field = await screen.findByRole("textbox", { name: /URA.*Compra/ });
+  fireEvent.change(field, { target: { value: "5,40" } });
+  await waitFor(() => expect(submit).toHaveBeenCalledTimes(2));
+  fireEvent.click(button("Voltar"));
+  fireEvent.change(input(), { target: { files: [pdf("b.pdf")] } });
+  fireEvent.click(button("Pré-visualizar"));
+  await screen.findByRole("button", { name: "Aplicar" });
+  resolve({
+    ...preview,
+    reports: { negociacoes: { dry_run: true, actions: [] } },
+  });
+  expect(
+    await screen.findByRole("textbox", { name: /URA.*Compra/ }),
+  ).toHaveValue("R$ 5,59");
+  fireEvent.click(button("Aplicar"));
+  await waitFor(() => expect(submit).toHaveBeenCalledTimes(4));
+  for (const [fd] of submit.mock.calls.slice(2)) {
+    expect(fd.has("rate_overrides")).toBe(false);
+  }
 });

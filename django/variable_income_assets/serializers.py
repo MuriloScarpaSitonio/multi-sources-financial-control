@@ -14,6 +14,7 @@ from .domain import commands
 from .domain.exceptions import ValidationError as DomainValidationError
 from .domain.models import Asset as AssetDomainModel
 from .domain.models import TransactionDTO
+from .integrations.trades.schemas import TradeRate, TradeRates
 from .models import (
     Asset,
     AssetMetaData,
@@ -721,9 +722,32 @@ B3_IMPORT_OPERATIONS = ("negociacoes", "renda_fixa", "tesouro", "proventos")
 B3_MAX_UPLOAD_BYTES = 10 * 1024 * 1024  # 10 MB
 
 
+class InterRateOverrideSerializer(serializers.Serializer):
+    code = serializers.CharField(max_length=100)
+    action = serializers.ChoiceField(
+        choices=[choices.TransactionActions.buy, choices.TransactionActions.sell]
+    )
+    operation_date = serializers.DateField(input_formats=["iso-8601"])
+    rate = serializers.DecimalField(max_digits=8, decimal_places=2, min_value=Decimal("1.01"))
+
+
 class InterImportSerializer(serializers.Serializer):
     file = serializers.FileField()
     dry_run = serializers.BooleanField()
+    rate_overrides = serializers.JSONField(required=False)
+
+    def validate_rate_overrides(self, value) -> TradeRates:
+        rows = InterRateOverrideSerializer(data=value, many=True)
+        rows.is_valid(raise_exception=True)
+        rates: TradeRates = {}
+        for row in rows.validated_data:
+            key = row["code"], row["operation_date"], row["action"]
+            if key in rates:
+                raise serializers.ValidationError(
+                    "Informe uma única cotação por ativo, data e operação."
+                )
+            rates[key] = TradeRate(row["rate"], "Manual")
+        return rates
 
     def to_internal_value(self, data):
         files = self.context["request"].FILES
@@ -735,6 +759,10 @@ class InterImportSerializer(serializers.Serializer):
         # and silently takes the last of several conflicting values.
         if len(data.getlist("dry_run")) != 1:
             raise serializers.ValidationError({"dry_run": "Informe se é uma pré-visualização."})
+        if len(data.getlist("rate_overrides")) > 1:
+            raise serializers.ValidationError(
+                {"rate_overrides": "Envie uma única lista de cotações."}
+            )
         return super().to_internal_value(data)
 
 

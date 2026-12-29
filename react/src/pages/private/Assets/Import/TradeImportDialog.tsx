@@ -29,6 +29,9 @@ type Props = {
   title: string;
   errorMessage: string;
   canRun: boolean;
+  canApply?: boolean;
+  renderPreview?: (response: ImportResponse, pending: boolean) => ReactNode;
+  onBack?: () => void;
   submit: (dryRun: boolean) => Promise<ImportResponse>;
   children: ReactNode;
 };
@@ -41,6 +44,9 @@ export default function TradeImportDialog({
   title,
   errorMessage,
   canRun,
+  canApply = true,
+  renderPreview,
+  onBack,
   submit,
   children,
 }: Props) {
@@ -148,7 +154,12 @@ export default function TradeImportDialog({
             {children}
           </fieldset>
         )}
-        {activeStep === 1 && report && <ImportReport response={report} />}
+        {report &&
+          (report.dry_run && renderPreview ? (
+            renderPreview(report, isPending)
+          ) : (
+            <ImportReport response={report} />
+          ))}
       </DialogContent>
 
       <DialogActions sx={{ px: 3, py: 2 }}>
@@ -177,13 +188,16 @@ export default function TradeImportDialog({
               <Button
                 variant="brand-text"
                 disabled={isPending}
-                onClick={() => setReport(null)}
+                onClick={() => {
+                  onBack?.();
+                  setReport(null);
+                }}
               >
                 Voltar
               </Button>
               <Button
                 variant="brand"
-                disabled={isPending}
+                disabled={isPending || !canApply}
                 onClick={() => mutate(false)}
               >
                 {isPending ? (

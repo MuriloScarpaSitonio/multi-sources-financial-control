@@ -22,7 +22,8 @@ We apply these passages to the CHTR sale even when the proceeds stay in USD. Nei
 
 1. Select **Importar Inter** beside **Importar B3** in the [Assets toolbar](../../../react/src/pages/private/Assets/Table/TopToolbar/index.tsx). Drop or choose a single PDF. Reuse the [shared dialog](../../../react/src/pages/private/Assets/Import/TradeImportDialog.tsx) layout and [file drop area](../../../react/src/pages/private/Assets/Import/FileDropArea.tsx) with single-file selection. Leave B3's multiple-file behavior intact.
 2. **Pré-visualizar** runs the import with `dry_run=true`. Use the [shared report](../../../react/src/pages/private/Assets/Import/ImportReport.tsx) to show trade actions, skipped symbols and errors. Include the USD price, portfolio rate and rate source in the trade details.
-3. Offer **Voltar** and **Aplicar** as in B3. **Aplicar** resubmits the file with `dry_run=false`, shows the resulting report and refreshes the assets, transactions, reports and indicators. Disable the button while the request is pending.
+3. Edit or supply a missing portfolio rate in **Cotação do dólar na carteira**. Each input covers one symbol, trade date and action. The preview refreshes automatically. Restore an individual rate to undo an edit. Returning to file selection clears edits.
+4. Offer **Voltar** and **Aplicar** as in B3. **Aplicar** resubmits the file with `dry_run=false`, shows the resulting report and refreshes the assets, transactions, reports and indicators. Disable the button while the request is pending.
 
 ## Worked example
 
@@ -39,6 +40,8 @@ The table groups fills for readability. With all three assets registered and no 
 For IRPF, value the CHTR sale separately from the URA and NXE purchases under [art. 3º, § 2º][law] and [question 21][faq]. The PDF shows a **23 December trade date** and **24 December settlement date**. Following the FAQ's dates would use 23 December for the purchases and 24 December for the sale proceeds. The app uses 23 December for both as an agreed approximation. This can change the reported BRL result.
 
 ## Portfolio rate rules
+
+The rules below provide defaults. A manual rate replaces the default for every new fill matching that symbol, trade date and action. For example, changing URA purchases to 5.40 on 23 December changes all three URA buys. NXE purchases and CHTR sales keep 5.59. Editing a sale leaves the opening basis used for other trades that day unchanged. Later dates use the saved purchase costs. IRPF continues to use [historical PTAX](#historical-ptax-in-the-irpf-report).
 
 Group the uploaded PDF's fills by trade date and process dates chronologically. Count each sale in the PDF once, even if it was already saved. Ignore sales absent from the PDF. If the PDF shows only purchases for a date, use that day's PTAX.
 
@@ -59,6 +62,7 @@ Follow [B3 negociações](../../../django/variable_income_assets/integrations/b3
 
 DRF’s `InterImportSerializer` accepts a single `file` and one explicit `dry_run` flag on multipart `POST assets/inter_import` alongside the [B3 action](../../../django/variable_income_assets/views.py). As in the [B3 import service](../../../django/variable_income_assets/integrations/b3/import_service.py), run the same transaction on preview and apply. Roll it back for preview. Apply runs against the current database and returns the actual actions.
 
+- **Manual portfolio rates.** Both requests accept an optional multipart `rate_overrides` field containing a JSON array. DRF validates each entry's `code`, ISO `operation_date`, `action` (BUY or SELL) and two-decimal `rate`. Send only edited groups. A manual purchase rate works even when PTAX is unavailable.
 - **Parsing.** Use `pypdf` to match the cells on each page to that page’s column headings. [Pydantic models](../../../django/variable_income_assets/integrations/inter/schemas.py) validate the confirmation, pages and trades. Read Symbol, Action, Quantity, Price and Trade Date (MM/DD/YYYY). Map Buy and Sell to the domain actions and convert negative sell quantities to their absolute values. Preserve fractional precision. Ignore fees, credits, net amounts, page headers and disclosures. Exclude dividends, positions and cash movements.
 - **File errors.** Reject multiple files, unreadable or unrelated PDFs and documents without a recognizable trade table. If the parser cannot reliably separate all executions, stop before applying a partial interpretation. Report the page and issue where possible. Keep account details and raw PDF text out of logs and fixtures.
 - **Asset matching.** Group fills by symbol. Load the user's USD assets in ID order and take the first match per symbol, following B3's code lookup. The confirmation contains no positions, so a missing symbol produces one `skipped` action (**Ignorado**, “ativo não cadastrado”) for the entire group. Continue with the next symbol.
@@ -71,7 +75,7 @@ DRF’s `InterImportSerializer` accepts a single `file` and one explicit `dry_ru
 | --- | --- |
 | Purchase and sale of the same symbol on one date | Use the opening average rate. Leave quantity validation to the same transaction serializer as B3. |
 | No seller has an opening rate | Use the purchase date’s PTAX. Missing symbols still get one skip per symbol. A sale with a known opening rate contributes to same-day purchases even if the serializer rejects that sale. |
-| Missing daily quote or unavailable PTAX service during import | Identify the missing date and quote. Mark affected purchases as errors. |
+| Missing daily quote or unavailable PTAX service during import | Identify the missing date and quote. Mark affected purchases as errors until the user supplies a rate for that group. |
 
 ## Historical PTAX in the IRPF report
 

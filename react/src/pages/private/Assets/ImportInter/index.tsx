@@ -1,5 +1,7 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Alert from "@mui/material/Alert";
+import Button from "@mui/material/Button";
+import LinearProgress from "@mui/material/LinearProgress";
 import Stack from "@mui/material/Stack";
 import Typography from "@mui/material/Typography";
 import CloseIcon from "@mui/icons-material/Close";
@@ -7,7 +9,23 @@ import IconButton from "@mui/material/IconButton";
 
 import { importInter } from "../api";
 import FileDropArea from "../Import/FileDropArea";
+import ImportReport from "../Import/ImportReport";
 import TradeImportDialog from "../Import/TradeImportDialog";
+import type { ImportResponse } from "../Import/types";
+import RateEditor from "./RateEditor";
+import { type RateEdits, validRate } from "./rates";
+
+function submitPdf(file: File, dryRun: boolean, edits: RateEdits) {
+  const fd = new FormData();
+  fd.append("file", file);
+  fd.append("dry_run", String(dryRun));
+  const overrides = Object.values(edits).map((edit) => ({
+    ...edit,
+    rate: Number(edit.rate).toFixed(2),
+  }));
+  if (overrides.length) fd.append("rate_overrides", JSON.stringify(overrides));
+  return importInter(fd);
+}
 
 export default function InterImportDrawer({
   open,
@@ -18,7 +36,33 @@ export default function InterImportDrawer({
 }) {
   const [file, setFile] = useState<File | null>(null);
   const [invalid, setInvalid] = useState(false);
+  const [edits, setEdits] = useState<RateEdits>({});
+  const [review, setReview] = useState<ImportResponse | "error" | null>(null);
+  const edited = Object.keys(edits).length > 0;
+  const valid = Object.values(edits).every((edit) => validRate(edit.rate));
+  const changeRates = (next: RateEdits) => {
+    setReview(null);
+    setEdits(next);
+  };
+  // Refresh the whole preview because a missing quote can become a valid trade.
+  useEffect(() => {
+    if (!file || !edited || !valid) return;
+    let active = true;
+    const timer = setTimeout(async () => {
+      try {
+        const result = await submitPdf(file, true, edits);
+        if (active) setReview(result);
+      } catch {
+        if (active) setReview("error");
+      }
+    }, 350);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [file, edits, edited, valid]);
   const reset = () => {
+    changeRates({});
     setFile(null);
     setInvalid(false);
   };
@@ -29,10 +73,7 @@ export default function InterImportDrawer({
   };
   const submit = (dryRun: boolean) => {
     if (!file) throw new Error("Selecione o PDF do Inter.");
-    const fd = new FormData();
-    fd.append("file", file);
-    fd.append("dry_run", String(dryRun));
-    return importInter(fd);
+    return submitPdf(file, dryRun, edits);
   };
   return (
     <TradeImportDialog
@@ -41,7 +82,37 @@ export default function InterImportDrawer({
       open={open}
       onClose={onClose}
       onReset={reset}
+      onBack={() => changeRates({})}
       canRun={!!file}
+      canApply={!edited || (!!review && review !== "error")}
+      renderPreview={(initial, pending) => (
+        <>
+          <RateEditor
+            response={review && review !== "error" ? review : initial}
+            disabled={pending}
+            edits={edits}
+            onChange={changeRates}
+          />
+          {review === "error" ? (
+            <Alert
+              severity="error"
+              action={
+                <Button onClick={() => changeRates({ ...edits })}>
+                  Tentar novamente
+                </Button>
+              }
+            >
+              Não foi possível atualizar a pré-visualização.
+            </Alert>
+          ) : edited && !review ? (
+            valid && (
+              <LinearProgress aria-label="Atualizando pré-visualização" />
+            )
+          ) : (
+            <ImportReport response={review ?? initial} />
+          )}
+        </>
+      )}
       submit={submit}
     >
       <Stack spacing={2} maxWidth={850} mx="auto">

@@ -37,19 +37,27 @@ class _Position:
 
 
 def daily_portfolio_rates(
-    *, assets: dict[str, Asset], fills: list[Trade]
+    *, assets: dict[str, Asset], fills: list[Trade], rate_overrides: TradeRates | None = None
 ) -> Iterator[tuple[list[Trade], TradeRates]]:
     """Apply each group before requesting the next so only successful writes carry forward."""
     positions = {code: _Position() for code in assets}
     codes = {a.pk: a.code for a in assets.values()}
     by_day = defaultdict(list)
+    overrides = rate_overrides or {}
+    automatic_buyers = defaultdict(set)
+    manual_rates: dict[date, TradeRates] = defaultdict(dict)
     missing = set()
     for fill in sorted(fills, key=lambda f: f.operation_date):
+        key = fill.code, fill.operation_date, fill.action
         # Report a missing symbol once, even if it appears on several dates.
         if fill.code not in assets:
             if fill.code in missing:
                 continue
             missing.add(fill.code)
+        elif key in overrides:
+            manual_rates[fill.operation_date][key] = overrides[key]
+        elif fill.action == TransactionActions.buy:
+            automatic_buyers[fill.operation_date].add(fill.code)
         by_day[fill.operation_date].append(fill)
 
     previous = None
@@ -80,9 +88,9 @@ def daily_portfolio_rates(
                 quote = TradeRate(rate.quantize(_CENT, ROUND_HALF_UP), row.code)
             else:
                 quote = TradeRate(None, f"{row.code}: sem custo de aquisição em dólar")
-            rates[row.code, day, TransactionActions.sell] = quote
+            rates[row.code, day, row.action] = quote
 
-        buyers = {row.code for row in rows if row.action == TransactionActions.buy}
+        buyers = automatic_buyers.get(day)
         if buyers:
             if proceeds:
                 buy = TradeRate(
@@ -91,16 +99,7 @@ def daily_portfolio_rates(
                 )
             else:
                 if quotes is None:
-                    quotes = ptax.fetch_daily_ptax(
-                        {
-                            d
-                            for d, group in by_day.items()
-                            if any(
-                                f.code in assets and f.action == TransactionActions.buy
-                                for f in group
-                            )
-                        }
-                    )
+                    quotes = ptax.fetch_daily_ptax(set(automatic_buyers))
                 daily = quotes.get(day)
                 buy = (
                     TradeRate(daily.buy.quantize(_CENT, ROUND_HALF_UP), f"PTAX {day:%d/%m/%Y}")
@@ -110,4 +109,6 @@ def daily_portfolio_rates(
             for code in buyers:
                 rates[code, day, TransactionActions.buy] = buy
 
+        # Apply manual sale rates after pricing purchases from the opening basis.
+        rates.update(manual_rates[day])
         yield group, rates
