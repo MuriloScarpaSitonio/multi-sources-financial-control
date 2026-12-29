@@ -77,7 +77,7 @@ export default function InterImportDrawer({
   };
   return (
     <TradeImportDialog
-      title="Importar Inter"
+      title="Importar renda variável dos EUA · Inter Securities"
       errorMessage="Erro ao importar o PDF do Inter"
       open={open}
       onClose={onClose}
@@ -121,8 +121,8 @@ export default function InterImportDrawer({
           onFiles={handleFiles}
           multiple={false}
           accept=".pdf"
-          title="Arraste o PDF do Inter aqui ou clique para selecionar"
-          hint="Confirmação de negociação da Inter Securities (.pdf)"
+          title="Arraste a confirmação de negociação (.pdf) aqui ou clique para selecionar"
+          hint="Compras e vendas de ativos já cadastrados em USD"
         />
         {invalid && (
           <Alert severity="error">Selecione um único PDF do Inter.</Alert>

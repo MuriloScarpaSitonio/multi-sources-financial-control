@@ -121,16 +121,16 @@ Keep the source links, article numbers and short Portuguese excerpts beside the 
 - [ ] Rerun the task tests and `uv run pytest variable_income_assets/tests/integrations -k 'b3 or inter_' -q`. Verify no duplicate creation or leaked preview writes.
 - [ ] Commit the endpoint and tests.
 
-### Task 7. Add Importar Inter to Ativos
+### Task 7. Add Inter Securities to the Ativos import menu
 
-**Files:** Create `ImportInter/index.tsx` and `Import/TradeImportDialog.test.tsx`. Modify `Table/TopToolbar/index.tsx`, `api/index.ts`, `Import/FileDropArea.tsx`, `Import/types.ts` and `Import/ImportReport.tsx`. Follow `ImportB3/index.tsx` for dialog state and cache invalidation.
+**Files:** Create `Import/ImportButton.tsx`, `ImportInter/index.tsx` and `Import/TradeImportDialog.test.tsx`. Modify `Table/TopToolbar/index.tsx`, `api/index.ts`, `Import/FileDropArea.tsx`, `Import/types.ts` and `Import/ImportReport.tsx`. Follow `ImportB3/index.tsx` for dialog state and cache invalidation.
 
 **Interface:** `importInter(formData: FormData): Promise<ImportResponse>` and `InterImportDrawer({ open, onClose }: { open: boolean; onClose: () => void })`. Use task 6's response.
 
 - [x] Place a rate input in each transaction row of the Inter preview table. Refresh the preview after edits, allow restoring defaults and clear edits when returning to file selection.
 - [ ] In Vitest and jsdom, test single-file selection and drop, rejection of multiple PDFs, network errors, pending buttons, **Voltar**, replacement, preview and apply. Assert `formData.get("dry_run")` equals `"true"` then `"false"`. Only apply refreshes assets, transactions, reports and indicators.
 - [ ] Run `yarn vitest run src/pages/private/Assets/Import/TradeImportDialog.test.tsx` and confirm the missing component.
-- [ ] Place **Importar Inter** beside **Importar B3**. Pass `accept=".pdf"` and `multiple={false}` to the shared drop area, defaulting to multiple for B3. Follow the two-step dialog and use the existing report. Add optional transaction detail fields from task 4. Show USD price, rate and source only when supplied. Keep B3 formatting and the **Ignorado** and **Erro** labels.
+- [ ] Use one **Importar** split button with B3 as the default. Include **Inter Securities · Renda variável EUA** in its dropdown for USD buys and sells. Pass `accept=".pdf"` and `multiple={false}` to the shared drop area, defaulting to multiple for B3. Follow the two-step dialog and use the existing report. Add optional transaction detail fields from task 4. Show USD price, rate and source only when supplied. Keep B3 formatting and the **Ignorado** and **Erro** labels.
 - [ ] Repeat the component test, run `yarn tsx src/pages/private/Assets/ImportB3/logic.test.ts` and `yarn tsc --noEmit`. Expect passing tests and no new type errors.
 - [ ] Commit the UI and tests together.
 

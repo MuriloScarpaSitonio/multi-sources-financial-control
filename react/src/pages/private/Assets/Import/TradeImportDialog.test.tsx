@@ -11,6 +11,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import B3ImportDrawer from "../ImportB3";
 import { importB3, importInter } from "../api";
 import InterImportDrawer from "../ImportInter";
+import ImportButton from "./ImportButton";
 
 const { reports, indicators, snack } = vi.hoisted(() => ({
   reports: vi.fn(),
@@ -71,6 +72,45 @@ const preview = {
     },
   },
 };
+function setupImportButton() {
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <ImportButton />
+    </QueryClientProvider>,
+  );
+}
+
+it("opens the B3 workbook importer directly from Importar", async () => {
+  setupImportButton();
+  fireEvent.click(button("Importar"));
+  expect(await screen.findByText("Importar arquivos da B3")).toBeVisible();
+  expect(input().accept).toBe(".xlsx");
+  expect(input().multiple).toBe(true);
+});
+
+it("offers Inter Securities trades in the dropdown and keeps B3 as the default", async () => {
+  setupImportButton();
+  fireEvent.click(button("Escolher origem da importação"));
+  const menu = await screen.findByRole("menu");
+  expect(within(menu).getByRole("menuitem", { name: /B3/ })).toBeVisible();
+  const inter = within(menu).getByRole("menuitem", {
+    name: /Inter Securities.*Renda variável EUA/,
+  });
+  expect(inter).toHaveTextContent("Compras e vendas em USD");
+  fireEvent.click(inter);
+  expect(
+    await screen.findByText(
+      "Importar renda variável dos EUA · Inter Securities",
+    ),
+  ).toBeVisible();
+  expect(input().accept).toBe(".pdf");
+  expect(input().multiple).toBe(false);
+  fireEvent.click(button("Cancelar"));
+  fireEvent.click(await screen.findByRole("button", { name: "Importar" }));
+  expect(await screen.findByText("Importar arquivos da B3")).toBeVisible();
+  expect(input().accept).toBe(".xlsx");
+});
+
 it("previews one file and applies only the reviewed replacement", async () => {
   const { invalidate } = setup();
   const submit = vi.mocked(importInter);
