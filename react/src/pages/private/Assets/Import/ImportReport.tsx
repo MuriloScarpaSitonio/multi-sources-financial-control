@@ -21,9 +21,10 @@ import {
   type MRT_Row as Row,
 } from "material-react-table";
 
-import { Colors, getColor } from "../../../../design-system";
+import { Colors, getColor, InfoIconTooltip } from "../../../../design-system";
+import { formatCurrency } from "../../utils";
 import { AssetCurrencies, AssetCurrencyMap } from "../consts";
-import { priceDiffPct } from "./logic";
+import { priceDiffPct, RATE_LABEL, rateSourceLabel } from "./logic";
 import type {
   ImportActionEntry,
   ImportIncome,
@@ -91,13 +92,10 @@ const TX_ACTION_LABELS: Record<string, string> = {
 };
 
 // "Compra 100 @ 21.71 em 11/06/2026"
-const formatTransaction = (tx: ImportTransaction, editing = false): string => {
+const formatTransaction = (tx: ImportTransaction): string => {
   const action = TX_ACTION_LABELS[tx.action] ?? tx.action;
-  const fill = tx.fill_id ? `#${tx.fill_id} · ` : "";
   const currency = tx.fill_id || tx.current_currency_conversion_rate ? "US$ " : "";
-  const trade = `${fill}${action} ${tx.quantity} @ ${currency}${tx.price} em ${formatDateBr(tx.operation_date)}`;
-  if (editing || !tx.current_currency_conversion_rate) return trade;
-  return `${trade} · Dólar R$ ${tx.current_currency_conversion_rate} (${tx.rate_source})`;
+  return `${action} ${tx.quantity} @ ${currency}${tx.price} em ${formatDateBr(tx.operation_date)}`;
 };
 
 // These chips label an outcome (not a status), so render them as outlined tags
@@ -135,8 +133,6 @@ const detailText = (entry: ImportActionEntry): string => {
   if (entry.action === "price_skipped") return entry.reason ?? "";
   if (entry.action === ALREADY_EXISTS) return entry.reason ?? "";
   if (entry.action === "unsupported_event") return entry.reason ?? "";
-  if (entry.action === "error" && entry.transaction?.fill_id)
-    return `#${entry.transaction.fill_id} · ${entry.reason ?? ""}`;
   if (entry.action === "error") return entry.reason ?? "";
   if (entry.action === "income_created" && entry.income)
     return formatIncome(entry.income);
@@ -264,7 +260,7 @@ const DetailCell = ({ row }: { row: Row<ReportRow> }) => {
   if (renderRate && entry.transaction?.fill_id) {
     return (
       <Stack>
-        <span>{formatTransaction(entry.transaction, true)}</span>
+        <span>{formatTransaction(entry.transaction)}</span>
         {entry.reason && <Typography variant="caption">{entry.reason}</Typography>}
       </Stack>
     );
@@ -297,12 +293,27 @@ const REPORT_COLUMNS: Column<ReportRow>[] = [
 
 const RateCell = ({ row }: { row: Row<ReportRow> }) => {
   const renderRate = useContext(RateContext);
-  return row.original.transaction?.fill_id ? renderRate?.(row.original) : null;
+  const tx = row.original.transaction;
+  if (!tx) return null;
+  if (renderRate && tx.fill_id) return renderRate(row.original);
+  if (!tx.current_currency_conversion_rate) return null;
+
+  return (
+    <Stack>
+      <Typography variant="caption" color={getColor(Colors.neutral300)}>
+        {RATE_LABEL}
+      </Typography>
+      <Stack direction="row" spacing={1} alignItems="center">
+        <span>{formatCurrency(Number(tx.current_currency_conversion_rate))}</span>
+        <InfoIconTooltip text={rateSourceLabel(tx.rate_source)} />
+      </Stack>
+    </Stack>
+  );
 };
 
-const EDITABLE_COLUMNS: Column<ReportRow>[] = [
+const RATE_COLUMNS: Column<ReportRow>[] = [
   ...REPORT_COLUMNS,
-  { id: "rate", header: "Dólar", size: 185, Cell: RateCell },
+  { id: "rate", header: RATE_LABEL, size: 272, Cell: RateCell },
 ];
 
 const summaryChips = (actions: ImportActionEntry[]) => {
@@ -405,8 +416,9 @@ const ReportTable = ({
     [actions, hidden, editing],
   );
 
+  const showRates = editing || actions.some((a) => a.transaction?.current_currency_conversion_rate);
   const table = useMaterialReactTable({
-    columns: editing ? EDITABLE_COLUMNS : REPORT_COLUMNS,
+    columns: showRates ? RATE_COLUMNS : REPORT_COLUMNS,
     data,
     enableExpanding: true,
     getSubRows: (row) => row.subRows,

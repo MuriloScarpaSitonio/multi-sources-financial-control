@@ -5,6 +5,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import B3ImportDrawer from "../ImportB3";
@@ -89,7 +90,22 @@ it("previews one file and applies only the reviewed replacement", async () => {
   fireEvent.click(button("Pré-visualizar"));
   const rate = await screen.findByRole("textbox", { name: /URA.*Compra/ });
   expect(rate.closest("tr")).toHaveTextContent("Compra 20 @ US$ 30.5886");
-  expect(rate.closest("tr")).toHaveTextContent("CHTR");
+  expect(rate.closest("tr")).not.toHaveTextContent("CHTR");
+  expect(rate.closest(".MuiInput-root")).toBeInTheDocument();
+  expect(
+    within(rate.closest("td")!).getByText(
+      "Cotação do dólar no dia da transação",
+    ),
+  ).toBeVisible();
+  expect(rate).toHaveAccessibleName(
+    /^Cotação do dólar no dia da transação · URA/,
+  );
+  const info = within(rate.closest("td")!).getByTestId("InfoOutlinedIcon");
+  fireEvent.mouseOver(info);
+  expect(await screen.findByRole("tooltip")).toHaveTextContent(
+    "Origem da cotação: CHTR",
+  );
+  fireEvent.mouseLeave(info);
   expect(rate).toHaveValue("R$ 5,59");
   const apply = await screen.findByRole("button", { name: "Aplicar" });
   expect(invalidate).not.toHaveBeenCalled();
@@ -180,14 +196,16 @@ it("edits only one execution even when two Inter transactions are identical", as
   setup();
   fireEvent.change(input(), { target: { files: [pdf("trades.pdf")] } });
   fireEvent.click(button("Pré-visualizar"));
-  const field = await screen.findByRole("textbox", {
-    name: /#4.*URA.*Compra.*23\/12\/2026/,
+  const fields = await screen.findAllByRole("textbox", {
+    name: /URA.*Compra.*23\/12\/2026/,
   });
-  expect(screen.getAllByRole("textbox")).toHaveLength(2);
-  expect(field.closest("tr")).toHaveTextContent("#4 · Compra 20 @ US$ 30.5886");
-  expect(
-    screen.getByRole("textbox", { name: /#3.*URA/ }).closest("tr"),
-  ).toHaveTextContent("#3 · Compra");
+  expect(fields).toHaveLength(2);
+  const [other, field] = fields;
+  for (const input of fields) {
+    expect(input.closest("tr")).toHaveTextContent("Compra 20 @ US$ 30.5886");
+    expect(input.closest("tr")).not.toHaveTextContent(/#\d+/);
+    expect(input).not.toHaveAccessibleName(/#\d+/);
+  }
   field.focus();
   expect(field).toHaveValue("R$ 5,59");
   fireEvent.change(field, { target: { value: "5,40" } });
@@ -195,14 +213,15 @@ it("edits only one execution even when two Inter transactions are identical", as
   expect(field).toHaveFocus();
   await waitFor(() => expect(button("Aplicar")).toBeEnabled());
   expect(field).toHaveFocus();
-  expect(field.closest("tr")).toHaveTextContent("Manual");
-  expect(screen.getByRole("textbox", { name: /#3.*URA/ })).toHaveValue(
-    "R$ 5,59",
-  );
+  expect(field.closest("tr")).not.toHaveTextContent("Manual");
+  expect(
+    within(field.closest("td")!).getByLabelText("Origem da cotação: Manual"),
+  ).toBeInTheDocument();
+  expect(other).toHaveValue("R$ 5,59");
   expect(field).toHaveValue("R$ 5,40");
   expect(
-    screen.getByRole("textbox", { name: /#3.*URA/ }).closest("tr"),
-  ).toHaveTextContent("CHTR");
+    within(other.closest("td")!).getByLabelText("Origem da cotação: CHTR"),
+  ).toBeInTheDocument();
   fireEvent.click(button("Aplicar"));
   await waitFor(() => expect(submit).toHaveBeenCalledTimes(3));
   expect(submit.mock.calls.map(([fd]) => fd.get("dry_run"))).toEqual([
@@ -215,6 +234,42 @@ it("edits only one execution even when two Inter transactions are identical", as
       { fill_id: 4, rate: "5.40" },
     ]);
   }
+});
+
+it("shows the applied rate with the preview label, hides execution IDs and puts the source in a tooltip", async () => {
+  const row = preview.reports.negociacoes.actions[0];
+  const error = {
+    ...row,
+    action: "error",
+    reason: "Cotação indisponível",
+    transaction: { ...row.transaction, fill_id: 4 },
+  };
+  vi.mocked(importInter)
+    .mockResolvedValueOnce(preview)
+    .mockResolvedValueOnce({
+      dry_run: false,
+      reports: { negociacoes: { dry_run: false, actions: [row, error] } },
+    });
+  setup();
+  fireEvent.change(input(), { target: { files: [pdf("trades.pdf")] } });
+  fireEvent.click(button("Pré-visualizar"));
+  fireEvent.click(await screen.findByRole("button", { name: "Aplicar" }));
+  await screen.findByText("APLICADO");
+  const table = screen.getByRole("table");
+  expect(table).toHaveTextContent("Compra 20 @ US$ 30.5886");
+  expect(table).toHaveTextContent("Cotação indisponível");
+  expect(table).not.toHaveTextContent(/#\d+/);
+  const applied = within(table)
+    .getByText("Compra 20 @ US$ 30.5886 em 23/12/2026")
+    .closest("tr")!;
+  expect(applied).not.toHaveTextContent("CHTR");
+  expect(within(applied).queryByRole("textbox")).toBeNull();
+  const rate = within(applied).getByText("R$ 5,59").closest("td")!;
+  expect(rate).toHaveTextContent("Cotação do dólar no dia da transação");
+  fireEvent.mouseOver(within(rate).getByTestId("InfoOutlinedIcon"));
+  expect(await screen.findByRole("tooltip")).toHaveTextContent(
+    "Origem da cotação: CHTR",
+  );
 });
 
 it("allows filling a missing quote and undoing the edit", async () => {
