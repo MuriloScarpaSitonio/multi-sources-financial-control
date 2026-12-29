@@ -6,6 +6,7 @@ import pytest
 
 from variable_income_assets import scripts
 from variable_income_assets.choices import TransactionActions
+from variable_income_assets.integrations import ptax
 from variable_income_assets.models import Asset
 from variable_income_assets.tests.conftest import TransactionFactory
 
@@ -54,7 +55,14 @@ def test_report_prints_both_calculations_after_sale_and_repurchase(stock_asset, 
     assert Asset.objects.annotate_irpf_infos(year=2025).values().get(pk=stock_asset.pk) == before
 
 
-def test_acquisition_cost_keeps_declared_bonus_cost_and_historical_fx(stock_usa_asset, capsys):
+def test_acquisition_cost_keeps_declared_bonus_cost_and_historical_fx(
+    stock_usa_asset, capsys, monkeypatch
+):
+    monkeypatch.setattr(
+        ptax,
+        "fetch_daily_ptax",
+        lambda days: {d: ptax.DailyPtax(Decimal(5 if d.day == 1 else 4), Decimal(6)) for d in days},
+    )
     trade(stock_usa_asset, date(2025, 1, 1), TransactionActions.buy, "10", "10", rate="5")
     trade(
         stock_usa_asset,
@@ -160,3 +168,104 @@ def test_report_keeps_legacy_values_when_history_cannot_be_replayed(
     output = capsys.readouterr().out
     assert "Cálculo da última declaração" in output
     assert "Cálculo recomendado" not in output
+
+
+def test_usd_report_uses_historical_quotes_for_closed_positions(
+    stock_usa_asset, another_user, monkeypatch
+):
+    from django.utils import timezone
+
+    from variable_income_assets.irpf_usd import build_usd_report
+    from variable_income_assets.models import AssetClosedOperation, Transaction
+    from variable_income_assets.tests.conftest import AssetFactory
+
+    asset = stock_usa_asset
+    other = AssetFactory(
+        user=another_user,
+        code=asset.code,
+        type=asset.type,
+        currency=asset.currency,
+        objective=asset.objective,
+    )
+    trade(other, date(2025, 1, 1), TransactionActions.buy, "2", "3", "4")
+    trade(asset, date(2024, 12, 2), TransactionActions.buy, "10", "10", "5.59")
+    trade(asset, date(2025, 1, 6), TransactionActions.sell, "4", "12", "5.59")
+    trade(asset, date(2025, 2, 6), TransactionActions.sell, "6", "12", "5.59")
+    AssetClosedOperation.objects.create(
+        asset=asset,
+        operation_datetime=timezone.now().replace(year=2025, month=2, day=6),
+        normalized_total_sold=999,
+        normalized_total_bought=559,
+        total_bought=100,
+        quantity_bought=10,
+    )
+    trade(asset, date(2025, 3, 6), TransactionActions.buy, "0.5", "20", "5.59")
+    before = list(Transaction.objects.values()), list(AssetClosedOperation.objects.values())
+    # Lei 14.754/2023, art. 3º § 2º, “na alienação”. Receita FAQ 21, pp. 15–16,
+    # “cotação de compra” for cost and “cotação de venda” for proceeds.
+    monkeypatch.setattr(
+        ptax,
+        "fetch_daily_ptax",
+        lambda days: {d: ptax.DailyPtax(Decimal("5.10"), Decimal("5.30")) for d in days},
+    )
+    report = build_usd_report(user_pk=asset.user_id, year=2025)
+    first = report.sales[asset.pk, 1]
+    last = report.sales[asset.pk, 2]
+    assert first.proceeds + last.proceeds == Decimal("636")
+    assert first.gain == Decimal("50.4")
+    assert last.gain == Decimal("75.6")
+    assert set(report.positions) == {asset.pk}
+    assert report.positions[asset.pk].brl == Decimal("51")
+    assert before == (
+        list(Transaction.objects.values()),
+        list(AssetClosedOperation.objects.values()),
+    )
+
+
+@pytest.mark.parametrize("missing", ["buy", "sell"])
+def test_report_flags_only_missing_ptax(
+    stock_usa_asset, stock_asset, crypto_asset, capsys, monkeypatch, missing
+):
+    day = date(2025, 4, 2)
+    for a in (stock_asset, crypto_asset):
+        trade(a, date(2025, 3, 3), TransactionActions.buy, "1", "20", "4")
+    trade(stock_usa_asset, day, TransactionActions.buy, "5", "10", "4")
+    trade(stock_usa_asset, day, TransactionActions.sell, "2", "12", "4")
+    monkeypatch.setattr(
+        ptax,
+        "fetch_daily_ptax",
+        lambda days: {
+            d: ptax.DailyPtax(
+                None if missing == "buy" and d == day else Decimal("5.01"),
+                None if missing == "sell" and d == day else Decimal("5.02"),
+            )
+            for d in days
+        },
+    )
+    scripts.print_irpf_infos(user_pk=stock_asset.user_id, year=2025, debug=2)
+    out = capsys.readouterr().out
+    assert f"{stock_usa_asset.code} — 02/04/2025" in out
+    assert ("cotacaoCompra" if missing == "buy" else "cotacaoVenda") in out
+    assert stock_asset.code in out and crypto_asset.code in out
+    assert "incompleto" in out and "100.2" in out.replace(",", ".")
+
+
+def test_usd_legacy_and_remaining_basis_use_ptax(stock_usa_asset, monkeypatch):
+    from variable_income_assets.irpf_usd import build_usd_report
+
+    asset = stock_usa_asset
+    trade(asset, date(2024, 1, 2), TransactionActions.buy, "10", "10", "5.59")
+    trade(asset, date(2025, 1, 2), TransactionActions.sell, "8", "10", "5.59")
+    trade(asset, date(2025, 1, 3), TransactionActions.buy, "10", "10", "5.59")
+    monkeypatch.setattr(
+        ptax,
+        "fetch_daily_ptax",
+        lambda days: {
+            d: ptax.DailyPtax(Decimal(4 if d.year == 2024 else 6), Decimal("5.2")) for d in days
+        },
+    )
+    report = build_usd_report(user_pk=asset.user_id, year=2025)
+    position = report.positions[asset.pk]
+    assert position.cost(legacy=True)["normalized_total_invested"] == Decimal(600)
+    assert position.cost(legacy=False)["normalized_total_invested"] == Decimal(680)
+    assert report.sales[asset.pk, 1].gain == Decimal(96)
