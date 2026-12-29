@@ -5,9 +5,10 @@ import pytest
 
 from ...choices import AssetTypes, Currencies
 from ...integrations import ptax
-from ...integrations.b3.schemas import B3StockNegotiation
 from ...integrations.inter.parser import parse_confirmation
 from ...integrations.inter.rates import daily_portfolio_rates
+from ...integrations.trades.handlers import trade_assets
+from ...integrations.trades.schemas import Trade
 from ..conftest import AssetFactory, TransactionFactory
 from .test__inter_parser import PDF
 
@@ -35,13 +36,12 @@ def holding(user, code, rate):
 
 
 def fill(symbol, action, qty, day=DAY):
-    return B3StockNegotiation(
-        code=symbol, action=action, price=100, quantity=qty, operation_date=day
-    )
+    return Trade(code=symbol, action=action, price=100, quantity=qty, operation_date=day)
 
 
 def single_day_rates(*, user_id, fills):
-    [(_, rates)] = daily_portfolio_rates(user_id=user_id, fills=fills)
+    assets = trade_assets(user_id, {row.code for row in fills}, currency=Currencies.dollar)
+    [(_, rates)] = daily_portfolio_rates(assets=assets, fills=fills)
     return rates
 
 

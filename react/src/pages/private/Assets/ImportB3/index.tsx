@@ -14,7 +14,7 @@ import { ptBR } from "date-fns/locale/pt-BR";
 
 import { Colors, getColor } from "../../../../design-system";
 import { importB3 } from "../api";
-import FileDropArea from "./FileDropArea";
+import FileDropArea from "../Import/FileDropArea";
 import {
   classifyB3File,
   isCreateMissingEnabled,
@@ -23,10 +23,10 @@ import {
   type B3FileSlot,
   type B3Files,
 } from "./logic";
-import TradeImportDialog from "./TradeImportDialog";
-import type { B3Operation } from "./types";
+import TradeImportDialog from "../Import/TradeImportDialog";
+import type { ImportOperation } from "../Import/types";
 
-const OPERATIONS: { op: B3Operation; label: string }[] = [
+const OPERATIONS: { op: ImportOperation; label: string }[] = [
   { op: "negociacoes", label: "Negociações" },
   { op: "renda_fixa", label: "Renda Fixa" },
   { op: "tesouro", label: "Tesouro" },
@@ -56,7 +56,7 @@ const B3ImportDrawer = ({
 }) => {
   const [files, setFiles] = useState<B3Files>(EMPTY_FILES);
   const [unrecognized, setUnrecognized] = useState<string[]>([]);
-  const [selectedOps, setSelectedOps] = useState<B3Operation[]>([]);
+  const [selectedOps, setSelectedOps] = useState<ImportOperation[]>([]);
   const [workbookDt, setWorkbookDt] = useState<Date | null>(null);
   const [createMissingAssets, setCreateMissingAssets] = useState(true);
   // When the file set changes, default to every operation those files enable
@@ -120,7 +120,7 @@ const B3ImportDrawer = ({
     setCreateMissingAssets(false);
   };
 
-  const toggleOp = (op: B3Operation) =>
+  const toggleOp = (op: ImportOperation) =>
     setSelectedOps((prev) =>
       prev.includes(op) ? prev.filter((o) => o !== op) : [...prev, op],
     );
@@ -183,7 +183,12 @@ const B3ImportDrawer = ({
         </Stack>
 
         <Stack spacing={2}>
-          <FileDropArea onFiles={handleFiles} />
+          <FileDropArea
+            onFiles={handleFiles}
+            accept=".xlsx"
+            title="Arraste os arquivos da B3 aqui ou clique para selecionar"
+            hint="negociação, posição, movimentação e/ou proventos (.xlsx)"
+          />
           {SLOT_LABELS.map(({ slot, label }) => {
             const file = files[slot];
             return file ? (

@@ -9,7 +9,7 @@ import {
 import { afterEach, expect, it, vi } from "vitest";
 import B3ImportDrawer from "../ImportB3";
 import { importB3, importInter } from "../api";
-import InterImportDrawer from "./index";
+import InterImportDrawer from "../ImportInter";
 
 const { reports, indicators, snack } = vi.hoisted(() => ({
   reports: vi.fn(),

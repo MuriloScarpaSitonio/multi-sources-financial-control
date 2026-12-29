@@ -6,8 +6,8 @@ import CloseIcon from "@mui/icons-material/Close";
 import IconButton from "@mui/material/IconButton";
 
 import { importInter } from "../api";
-import FileDropArea from "../ImportB3/FileDropArea";
-import TradeImportDialog from "../ImportB3/TradeImportDialog";
+import FileDropArea from "../Import/FileDropArea";
+import TradeImportDialog from "../Import/TradeImportDialog";
 
 export default function InterImportDrawer({
   open,

@@ -2,7 +2,8 @@ from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import UploadedFile
 from django.db import transaction
 
-from ..b3.handlers import apply_negotiations
+from ...choices import Currencies
+from ..trades.handlers import apply_trades, trade_assets
 from .parser import parse_confirmation
 from .rates import daily_portfolio_rates
 
@@ -12,14 +13,15 @@ def run_inter_import(*, user_id: int, file: UploadedFile, dry_run: bool) -> dict
     user = get_user_model().objects.get(pk=user_id)
     actions = []
     with transaction.atomic():
-        for rows, rates in daily_portfolio_rates(user_id=user_id, fills=fills):
+        assets = trade_assets(user_id, {row.code for row in fills}, currency=Currencies.dollar)
+        for rows, rates in daily_portfolio_rates(assets=assets, fills=fills):
             actions.extend(
-                apply_negotiations(
+                apply_trades(
                     user=user,
-                    negotiations=rows,
-                    position_by_code={},
-                    has_position_file=False,
-                    usd_rates=rates,
+                    trades=rows,
+                    assets=assets,
+                    missing_reason="ativo não cadastrado em USD",
+                    rates=rates,
                 )
             )
         if dry_run:

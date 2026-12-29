@@ -792,7 +792,7 @@ class B3ImportSerializer(serializers.Serializer):
         return attrs
 
 
-class B3ImportResultSerializer(serializers.Serializer):
+class AssetImportResultSerializer(serializers.Serializer):
     dry_run = serializers.BooleanField()
     # reports maps each requested operation -> that handler's report dict
     # (heterogeneous, already JSON-serializable); passed through as-is.

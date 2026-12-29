@@ -1,10 +1,10 @@
+import { priceDiffPct } from "../Import/logic";
 import {
   classifyB3File,
   computeSignature,
   isCreateMissingEnabled,
   isOperationEnabled,
   parseWorkbookDtFromFilename,
-  priceDiffPct,
   type B3Files,
 } from "./logic";
 

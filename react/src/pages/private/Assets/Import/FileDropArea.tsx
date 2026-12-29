@@ -9,15 +9,15 @@ import { Colors, getColor } from "../../../../design-system";
 const FileDropArea = ({
   onFiles,
   multiple = true,
-  accept = ".xlsx",
-  title = "Arraste os arquivos da B3 aqui ou clique para selecionar",
-  hint = "negociação, posição, movimentação e/ou proventos (.xlsx)",
+  accept,
+  title,
+  hint,
 }: {
   onFiles: (files: FileList) => void;
   multiple?: boolean;
-  accept?: string;
-  title?: string;
-  hint?: string;
+  accept: string;
+  title: string;
+  hint: string;
 }) => {
   const [dragActive, setDragActive] = useState(false);
 

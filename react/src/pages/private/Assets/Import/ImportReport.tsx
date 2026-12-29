@@ -25,15 +25,15 @@ import { Colors, getColor } from "../../../../design-system";
 import { AssetCurrencies, AssetCurrencyMap } from "../consts";
 import { priceDiffPct } from "./logic";
 import type {
-  B3ActionEntry,
-  B3Income,
-  B3ImportResponse,
-  B3Operation,
-  B3OperationReport,
-  B3Transaction,
+  ImportActionEntry,
+  ImportIncome,
+  ImportResponse,
+  ImportOperation,
+  ImportOperationReport,
+  ImportTransaction,
 } from "./types";
 
-const OPERATION_LABELS: Record<B3Operation, string> = {
+const OPERATION_LABELS: Record<ImportOperation, string> = {
   negociacoes: "Negociações",
   renda_fixa: "Renda Fixa",
   tesouro: "Tesouro",
@@ -74,7 +74,7 @@ const formatDateBr = (iso: string): string => {
 };
 
 // "JCP · R$221,58 · 11/06/2026"
-const formatIncome = (income: B3Income): string => {
+const formatIncome = (income: ImportIncome): string => {
   const typeLabel = INCOME_TYPE_LABELS[income.type] ?? income.type;
   const symbol =
     AssetCurrencyMap[income.currency as AssetCurrencies]?.symbol ?? "";
@@ -91,7 +91,7 @@ const TX_ACTION_LABELS: Record<string, string> = {
 };
 
 // "Compra 100 @ 21.71 em 11/06/2026"
-const formatTransaction = (tx: B3Transaction): string => {
+const formatTransaction = (tx: ImportTransaction): string => {
   const action = TX_ACTION_LABELS[tx.action] ?? tx.action;
   if (tx.current_currency_conversion_rate) {
     return `${action} ${tx.quantity} @ US$ ${tx.price} em ${formatDateBr(tx.operation_date)} · Dólar R$ ${tx.current_currency_conversion_rate} (${tx.rate_source})`;
@@ -129,7 +129,7 @@ const ActionChip = ({ action, label }: { action: string; label: string }) => {
   );
 };
 
-const detailText = (entry: B3ActionEntry): string => {
+const detailText = (entry: ImportActionEntry): string => {
   if (entry.action === "skipped") return entry.reason ?? "";
   if (entry.action === "price_skipped") return entry.reason ?? "";
   if (entry.action === ALREADY_EXISTS) return entry.reason ?? "";
@@ -140,7 +140,7 @@ const detailText = (entry: B3ActionEntry): string => {
   return "";
 };
 
-const PriceUpdatedDetail = ({ entry }: { entry: B3ActionEntry }) => {
+const PriceUpdatedDetail = ({ entry }: { entry: ImportActionEntry }) => {
   const pct = priceDiffPct(entry.previous_price, entry.new_price);
   return (
     <>
@@ -162,7 +162,7 @@ const PriceUpdatedDetail = ({ entry }: { entry: B3ActionEntry }) => {
   );
 };
 
-type ReportRow = B3ActionEntry & { subRows?: ReportRow[] };
+type ReportRow = ImportActionEntry & { subRows?: ReportRow[] };
 
 // Synthetic parent for an asset that has events (transactions/incomes) but no
 // asset-level row in this operation (e.g. an existing asset in proventos).
@@ -182,9 +182,9 @@ const ISSUE_LEVEL = new Set(["skipped", "error"]);
 // single asset parent (its transactions, incomes, etc. as nested subRows). When
 // the op has no asset-level row for that code, synthesize one. Issues
 // (skipped/error) and code-less rows stay standalone.
-const buildReportRows = (actions: B3ActionEntry[]): ReportRow[] => {
+const buildReportRows = (actions: ImportActionEntry[]): ReportRow[] => {
   const order: string[] = [];
-  const byCode = new Map<string, B3ActionEntry[]>();
+  const byCode = new Map<string, ImportActionEntry[]>();
 
   for (const a of actions) {
     const code = a.code ?? "";
@@ -205,7 +205,7 @@ const buildReportRows = (actions: B3ActionEntry[]): ReportRow[] => {
 
     const parents = group.filter((a) => ASSET_LEVEL.has(a.action));
     const issues = group.filter((a) => ISSUE_LEVEL.has(a.action));
-    const events: B3ActionEntry[] = [];
+    const events: ImportActionEntry[] = [];
     for (const a of group) {
       if (EVENT_LEVEL.has(a.action)) events.push(a);
       // renda_fixa/tesouro bundle their transactions on the "created" entry
@@ -278,7 +278,7 @@ const REPORT_COLUMNS: Column<ReportRow>[] = [
   { id: "detail", header: "Detalhe", accessorFn: () => "", Cell: DetailCell },
 ];
 
-const summaryChips = (actions: B3ActionEntry[]) => {
+const summaryChips = (actions: ImportActionEntry[]) => {
   const counts: Record<string, number> = {};
   actions.forEach((a) => {
     counts[a.action] = (counts[a.action] ?? 0) + 1;
@@ -369,7 +369,7 @@ const ReportTable = ({
   actions,
   hidden,
 }: {
-  actions: B3ActionEntry[];
+  actions: ImportActionEntry[];
   hidden: Set<string>;
 }) => {
   const data = useMemo(
@@ -418,7 +418,7 @@ const ReportTable = ({
   return <MaterialReactTable table={table} />;
 };
 
-const ActionsSummary = ({ actions }: { actions: B3ActionEntry[] }) => (
+const ActionsSummary = ({ actions }: { actions: ImportActionEntry[] }) => (
   <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
     {summaryChips(actions)}
     <Chip
@@ -437,7 +437,7 @@ const OperationContent = ({
   report,
   hidden,
 }: {
-  report: B3OperationReport;
+  report: ImportOperationReport;
   hidden: Set<string>;
 }) => (
   <Stack spacing={1}>
@@ -451,8 +451,8 @@ const OperationSection = ({
   report,
   hidden,
 }: {
-  op: B3Operation;
-  report: B3OperationReport;
+  op: ImportOperation;
+  report: ImportOperationReport;
   hidden: Set<string>;
 }) => (
   <Accordion defaultExpanded>
@@ -468,7 +468,7 @@ const OperationSection = ({
   </Accordion>
 );
 
-const B3ImportReport = ({ response }: { response: B3ImportResponse }) => {
+const ImportReport = ({ response }: { response: ImportResponse }) => {
   const [aggregateAll, setAggregateAll] = useState(false);
   // Já cadastrados are hidden by default; the other categories start visible.
   const [hidden, setHidden] = useState<Set<string>>(
@@ -481,7 +481,7 @@ const B3ImportReport = ({ response }: { response: B3ImportResponse }) => {
       return next;
     });
 
-  const ops = (Object.keys(response.reports) as B3Operation[]).filter(
+  const ops = (Object.keys(response.reports) as ImportOperation[]).filter(
     (op) => response.reports[op],
   );
   const allActions = ops.flatMap((op) => response.reports[op]!.actions);
@@ -528,4 +528,4 @@ const B3ImportReport = ({ response }: { response: B3ImportResponse }) => {
   );
 };
 
-export default B3ImportReport;
+export default ImportReport;

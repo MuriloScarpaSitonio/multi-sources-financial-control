@@ -1,4 +1,3 @@
-from dataclasses import dataclass
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 from enum import StrEnum
@@ -119,22 +118,3 @@ class B3StockPosition(BaseModel):
     current_value: Decimal | None
 
     model_config = ConfigDict(frozen=True)
-
-
-class B3StockNegotiation(BaseModel):
-    code: str
-    action: B3FixedIncomeAction
-    operation_date: date
-    quantity: Decimal
-    price: Decimal
-
-    model_config = ConfigDict(frozen=True)
-
-
-@dataclass(frozen=True)
-class TradeRate:
-    value: Decimal | None
-    source: str
-
-
-type TradeRates = dict[tuple[str, date, B3FixedIncomeAction], TradeRate]

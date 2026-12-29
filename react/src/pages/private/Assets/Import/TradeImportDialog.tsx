@@ -19,8 +19,8 @@ import { useInvalidateAssetsIndicatorsQueries } from "../Indicators/hooks";
 import { useInvalidateAssetsReportsQueries } from "../Reports/hooks";
 import { GroupBy } from "../Reports/types";
 import { ASSETS_QUERY_KEY } from "../Table/consts";
-import B3ImportReport from "./B3ImportReport";
-import type { B3ImportResponse } from "./types";
+import ImportReport from "./ImportReport";
+import type { ImportResponse } from "./types";
 
 type Props = {
   open: boolean;
@@ -29,7 +29,7 @@ type Props = {
   title: string;
   errorMessage: string;
   canRun: boolean;
-  submit: (dryRun: boolean) => Promise<B3ImportResponse>;
+  submit: (dryRun: boolean) => Promise<ImportResponse>;
   children: ReactNode;
 };
 const STEPS = ["Configurar", "Resultado"];
@@ -44,7 +44,7 @@ export default function TradeImportDialog({
   submit,
   children,
 }: Props) {
-  const [report, setReport] = useState<B3ImportResponse | null>(null);
+  const [report, setReport] = useState<ImportResponse | null>(null);
   const activeStep = report ? 1 : 0;
   const resetState = () => {
     setReport(null);
@@ -148,7 +148,7 @@ export default function TradeImportDialog({
             {children}
           </fieldset>
         )}
-        {activeStep === 1 && report && <B3ImportReport response={report} />}
+        {activeStep === 1 && report && <ImportReport response={report} />}
       </DialogContent>
 
       <DialogActions sx={{ px: 3, py: 2 }}>

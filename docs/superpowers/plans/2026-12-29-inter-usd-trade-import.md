@@ -4,7 +4,7 @@
 
 **Goal:** Import Inter trades through the B3 workflow, preserve the portfolio's dollar cost through reinvestment and calculate IRPF independently from daily PTAX.
 
-**Architecture:** Give the report and importer a common source of daily quotes. Make the report independent of portfolio rates before enabling Inter. Feed parsed executions and their portfolio rates into B3's trade processing and reuse its report.
+**Architecture:** Give the report and importer a common source of daily quotes. Make the report independent of portfolio rates before enabling Inter. Both brokers use the common trade records and handlers in `integrations/trades/` and the report in `Assets/Import/`. Each broker owns its parser and import rules.
 
 **Tech Stack:** Django, Django REST Framework, PostgreSQL, Decimal, pypdf, pytest, React, TypeScript, Material UI, TanStack Query and Vitest.
 
@@ -71,7 +71,7 @@ Keep the source links, article numbers and short Portuguese excerpts beside the 
 
 **Files:** Create `integrations/inter/__init__.py`, `integrations/inter/parser.py`, `tests/integrations/test__inter_parser.py` and a synthetic `tests/integrations/fixtures/inter_trades.pdf`. Update `django/pyproject.toml`, `django/uv.lock` and both `django/requirements-*.txt` exports.
 
-**Interface:** `parse_confirmation(pdf: bytes) -> list[B3StockNegotiation]` using the existing frozen record from `integrations/b3/schemas.py`. Raise `InterParserError` for a bad file, with page context when available.
+**Interface:** `parse_confirmation(pdf: bytes) -> list[Trade]` using the shared frozen record from `integrations/trades/schemas.py`. Raise `InterParserError` for a bad file, with page context when available.
 
 - [ ] Write `test_seven_fills_cross_pages` against the [worked example](../specs/2026-12-29-inter-usd-trade-import-design.md#worked-example). Assert `len(fills) == 7`, CHTR quantities 7 and 0.35123642, three URA buys and two NXE buys including 0.13881644. Check the 23 December trade date, positive sell quantities and unit prices 176.841, 30.5886 and 7.4386. Move the fractional sell to the next page in a fixture variation and repeat the assertions.
 - [ ] Run `uv run pytest variable_income_assets/tests/integrations/test__inter_parser.py -q`. Confirm the new reader is missing.
@@ -80,29 +80,29 @@ Keep the source links, article numbers and short Portuguese excerpts beside the 
 - [ ] Rerun the parser tests, including malformed documents. Expect seven independent fills and safe error messages.
 - [ ] Commit the parser, dependency files and synthetic fixtures together.
 
-### Task 4. Share the B3 trade handler
+### Task 4. Share trade processing between brokers
 
-**Files:** Modify `integrations/b3/handlers.py`, `integrations/b3/schemas.py` and `tests/integrations/test__b3_handlers.py`. Keep B3 parsing and position-based asset creation in place.
+**Files:** Create `integrations/trades/schemas.py`, `integrations/trades/handlers.py` and `tests/integrations/test__trades.py`. Update the B3 stock parser and handler to use the shared trade record and writer. Keep position-based asset creation in B3.
 
-**Interface:** Extract `apply_negotiations(*, user, negotiations: list[B3StockNegotiation], position_by_code: dict[str, B3StockPosition], has_position_file: bool, usd_rates: dict[tuple[str, date, B3FixedIncomeAction], TradeRate] | None = None) -> list[dict]`. Define `TradeRate` in `integrations/b3/schemas.py` with `value: Decimal | None` and `source: str`. Missing values carry the quote error in the source. B3 omits the map.
+**Interface:** Use `apply_trades(*, user, trades, assets, missing_reason, create_asset=None, rates=None)`. B3 supplies the position-based asset creation callback. Inter supplies the USD asset map and exchange rates. Each `TradeRate` carries an optional decimal value and its source or an explanation of the missing quote.
 
 - [ ] Pin the existing behavior in tests. Two fresh identical fills yield two creations. A key already present before a run yields no action. Two fills for one missing ticker yield `["skipped"]`. An oversell followed by a valid trade yields `["error", "transaction_created"]`.
 - [ ] Run `uv run pytest variable_income_assets/tests/integrations/test__b3_handlers.py -k negociac -q` to establish the B3 baseline. Add a failing USD case with an identically named BRL asset and a different user's USD holding.
-- [ ] Extract the existing grouping and write loop. Keep B3's first match by ID, existing-key set, chronological ordering, per-fill savepoints and serializer. For Inter restrict matches to the user's USD assets and pass empty positions. Return one **Ignorado** for a missing symbol without offering a B3 workbook. Leave position-based creation unchanged for B3.
+- [ ] Extract the existing grouping and write loop. Keep B3's first match by ID, existing-key set, chronological ordering, per-fill savepoints and serializer. For Inter restrict matches to the user's USD assets and omit the asset creation callback. Return one **Ignorado** for a missing symbol without offering a B3 workbook. Leave position-based creation unchanged for B3.
 - [ ] Extend `_create_transaction` with optional `current_currency_conversion_rate: Decimal | None = None`. Send it only for USD trades. Add string fields `current_currency_conversion_rate` and `rate_source` to the Inter transaction details. Retain the normal serializer error path for rejected trades. A sale's write result never gates a purchase.
-- [ ] Run `uv run pytest variable_income_assets/tests/integrations/test__b3_handlers.py variable_income_assets/tests/integrations/test__b3_import_api.py -q`. Expect all B3 and shared-handler cases to pass.
+- [ ] Run `uv run pytest variable_income_assets/tests/integrations/test__b3_handlers.py variable_income_assets/tests/integrations/test__b3_import_api.py variable_income_assets/tests/integrations/test__trades.py -q`. Expect all B3 and shared-handler cases to pass.
 - [ ] Commit the shared path with its regression tests.
 
 ### Task 5. Calculate portfolio rates from the confirmation
 
 **Files:** Create `integrations/inter/rates.py` and `tests/integrations/test__inter_rates.py`.
 
-**Interface:** `daily_portfolio_rates(*, user_id: int, fills: list[B3StockNegotiation]) -> Iterator[tuple[list[B3StockNegotiation], TradeRates]]`. Key by symbol, trade date and action. Consume tasks 1, 3 and 4.
+**Interface:** `daily_portfolio_rates(*, assets: dict[str, Asset], fills: list[Trade]) -> Iterator[tuple[list[Trade], TradeRates]]`. Key by symbol, trade date and action. Consume tasks 1, 3 and 4.
 
 - [ ] Write `test_only_pdf_sales_fund_purchases`. With CHTR at 5.59, assert all seven example rates equal `Decimal("5.59")`, including the USD 139.91 excess. Remove the sale from the PDF while keeping it in the database and assert purchases use that day's PTAX. Include a matching saved sale still in the PDF and verify it contributes once.
 - [ ] Write `test_sales_weighted_by_gross_usd`. USD 600 at 5.20 and USD 400 at 5.60 give `Decimal("5.36")` on purchases. Each sale retains its own rate. Reverse the fill order and repeat. Cover sell-only dates, partial sales, full closure, reopening, a same-symbol repurchase and a later trade that must not change a backdated result.
 - [ ] Run `uv run pytest variable_income_assets/tests/integrations/test__inter_rates.py -q` and confirm the missing calculator.
-- [ ] Resolve the same USD assets as task 4. Replay the user's relevant holdings by date and ID with portfolio `price` and stored rates. Reduce remaining BRL and USD costs proportionally on a partial sale and clear both on closure. For each trade date take the opening ratio of BRL cost to USD cost. Apply each group through B3 before reading the next date’s opening position. This includes saved matches once and excludes failed writes.
+- [ ] Resolve the same USD assets as task 4. Replay the user's relevant holdings by date and ID with portfolio `price` and stored rates. Reduce remaining BRL and USD costs proportionally on a partial sale and clear both on closure. For each trade date take the opening ratio of BRL cost to USD cost. Apply each group through the shared writer before reading the next date’s opening position. This includes saved matches once and excludes failed writes.
 - [ ] Calculate the day's purchase rate from PDF sales with known opening rates before saving any fill. Weight by positive `quantity × price`. For purchase-only dates use task 1's buy quote. Quantize once when providing the serializer's two-decimal value. Identify sources by ticker, weighted tickers or PTAX date. Report an unavailable purchase quote as a row error with its date. Keep this separate from a missing symbol, which B3 skips.
 - [ ] Rerun the task tests with mocked quotes. Confirm the seven-fill case needs no quote request and that a missing PTAX date leaves other dates usable.
 - [ ] Commit the rate calculation and tests.
@@ -122,12 +122,12 @@ Keep the source links, article numbers and short Portuguese excerpts beside the 
 
 ### Task 7. Add Importar Inter to Ativos
 
-**Files:** Create `ImportInter/index.tsx` and `ImportInter/index.test.tsx`. Modify `Table/TopToolbar/index.tsx`, `api/index.ts`, `ImportB3/FileDropArea.tsx`, `ImportB3/types.ts` and `ImportB3/B3ImportReport.tsx`. Follow `ImportB3/index.tsx` for dialog state and cache invalidation.
+**Files:** Create `ImportInter/index.tsx` and `Import/TradeImportDialog.test.tsx`. Modify `Table/TopToolbar/index.tsx`, `api/index.ts`, `Import/FileDropArea.tsx`, `Import/types.ts` and `Import/ImportReport.tsx`. Follow `ImportB3/index.tsx` for dialog state and cache invalidation.
 
-**Interface:** `importInter(formData: FormData): Promise<B3ImportResponse>` and `InterImportDrawer({ open, onClose }: { open: boolean; onClose: () => void })`. Use task 6's response.
+**Interface:** `importInter(formData: FormData): Promise<ImportResponse>` and `InterImportDrawer({ open, onClose }: { open: boolean; onClose: () => void })`. Use task 6's response.
 
 - [ ] In Vitest and jsdom, test single-file selection and drop, rejection of multiple PDFs, network errors, pending buttons, **Voltar**, replacement, preview and apply. Assert `formData.get("dry_run")` equals `"true"` then `"false"`. Only apply refreshes assets, transactions, reports and indicators.
-- [ ] Run `yarn vitest run src/pages/private/Assets/ImportInter/index.test.tsx` and confirm the missing component.
+- [ ] Run `yarn vitest run src/pages/private/Assets/Import/TradeImportDialog.test.tsx` and confirm the missing component.
 - [ ] Place **Importar Inter** beside **Importar B3**. Pass `accept=".pdf"` and `multiple={false}` to the shared drop area, defaulting to multiple for B3. Follow the two-step dialog and use the existing report. Add optional transaction detail fields from task 4. Show USD price, rate and source only when supplied. Keep B3 formatting and the **Ignorado** and **Erro** labels.
 - [ ] Repeat the component test, run `yarn tsx src/pages/private/Assets/ImportB3/logic.test.ts` and `yarn tsc --noEmit`. Expect passing tests and no new type errors.
 - [ ] Commit the UI and tests together.

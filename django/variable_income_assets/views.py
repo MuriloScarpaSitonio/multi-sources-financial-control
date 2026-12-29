@@ -176,11 +176,11 @@ class AssetViewSet(
         except B3ImportOperationError as exc:
             return Response(exc.as_dict(), status=HTTP_400_BAD_REQUEST)
         return Response(
-            serializers.B3ImportResultSerializer(result).data, status=HTTP_200_OK
+            serializers.AssetImportResultSerializer(result).data, status=HTTP_200_OK
         )
 
     @extend_schema(
-        request=serializers.InterImportSerializer, responses=serializers.B3ImportResultSerializer
+        request=serializers.InterImportSerializer, responses=serializers.AssetImportResultSerializer
     )
     @action(methods=("POST",), detail=False, parser_classes=(MultiPartParser, FormParser))
     def inter_import(self, request: Request) -> Response:
@@ -197,7 +197,7 @@ class AssetViewSet(
             return Response(
                 {"operation": "Inter", "detail": str(exc)}, status=HTTP_400_BAD_REQUEST
             )
-        return Response(serializers.B3ImportResultSerializer(result).data)
+        return Response(serializers.AssetImportResultSerializer(result).data)
 
     @action(methods=("GET",), detail=False)
     def growth(self, request: Request) -> Response:

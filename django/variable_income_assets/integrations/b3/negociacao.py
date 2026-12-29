@@ -2,9 +2,11 @@ from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
+from ...choices import TransactionActions
+from ..trades.schemas import Trade
 from ._workbook import WorkbookSource, open_workbook
 from .parser import PROJECT_ROOT, B3ParserError
-from .schemas import B3FixedIncomeAction, B3StockNegotiation, B3StockPosition
+from .schemas import B3StockPosition
 
 ACOES_SHEET = "Acoes"
 FII_SHEET = "Fundo de Investimento"
@@ -22,8 +24,8 @@ POSICAO_REQUIRED_HEADERS = (
 )
 
 COMPRA_VENDA_LABELS = {
-    "Compra": B3FixedIncomeAction.BUY,
-    "Venda": B3FixedIncomeAction.SELL,
+    "Compra": TransactionActions.buy,
+    "Venda": TransactionActions.sell,
 }
 
 
@@ -194,7 +196,7 @@ def parse_international_etf_positions(
     )
 
 
-def parse_negotiations(path: WorkbookSource) -> list[B3StockNegotiation]:
+def parse_negotiations(path: WorkbookSource) -> list[Trade]:
     workbook = open_workbook(path)
     try:
         if NEGOCIACAO_SHEET not in workbook.sheetnames:
@@ -209,7 +211,7 @@ def parse_negotiations(path: WorkbookSource) -> list[B3StockNegotiation]:
             raise B3ParserError(f"empty sheet {NEGOCIACAO_SHEET!r}") from exc
 
         h = _build_header_index(header_row, required=NEGOCIACAO_REQUIRED_HEADERS)
-        negotiations: list[B3StockNegotiation] = []
+        negotiations: list[Trade] = []
 
         for row_index, row in enumerate(rows, start=2):
             code_raw = (
@@ -224,7 +226,7 @@ def parse_negotiations(path: WorkbookSource) -> list[B3StockNegotiation]:
                 continue
 
             negotiations.append(
-                B3StockNegotiation(
+                Trade(
                     code=_normalize_negotiation_code(
                         _to_required_str(
                             code_raw, column="Código de Negociação", row_index=row_index

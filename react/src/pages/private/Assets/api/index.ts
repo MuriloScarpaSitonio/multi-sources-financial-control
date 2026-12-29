@@ -3,7 +3,7 @@ import qs from "qs";
 import { apiProvider } from "../../../../api/methods";
 import { ApiListResponse, RawDateString } from "../../../../types";
 import { AssetCurrencies } from "../consts";
-import type { B3ImportResponse } from "../ImportB3/types";
+import type { ImportResponse } from "../Import/types";
 import { GroupBy, Kinds } from "../Reports/types";
 import {
   Asset,
@@ -18,14 +18,14 @@ const RESOURCE = "assets";
 const IMPORT_TIMEOUT_MS = 120_000;
 
 // Pass FormData directly; axios derives the multipart boundary itself.
-export const importB3 = async (formData: FormData): Promise<B3ImportResponse> =>
+export const importB3 = async (formData: FormData): Promise<ImportResponse> =>
   (
     await apiProvider.post(`${RESOURCE}/b3_import`, formData, {
       timeout: IMPORT_TIMEOUT_MS,
     })
   ).data;
 
-export const importInter = async (formData: FormData): Promise<B3ImportResponse> =>
+export const importInter = async (formData: FormData): Promise<ImportResponse> =>
   (
     await apiProvider.post(`${RESOURCE}/inter_import`, formData, {
       timeout: IMPORT_TIMEOUT_MS,

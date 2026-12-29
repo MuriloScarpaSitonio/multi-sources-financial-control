@@ -6,7 +6,8 @@ from io import BytesIO
 from pypdf import PdfReader
 from pypdf.errors import PyPdfError
 
-from ..b3.schemas import B3FixedIncomeAction, B3StockNegotiation
+from ...choices import TransactionActions
+from ..trades.schemas import Trade
 
 _HEADER = (
     "Symbol Security A/CType Action Execution Time Quantity Price Trade Date Settle Date Capacity"
@@ -29,7 +30,7 @@ def extract_pages(pdf: bytes) -> list[str]:
         raise InterParserError("Não foi possível ler o PDF do Inter.") from exc
 
 
-def _fill(lines: list[str]) -> B3StockNegotiation:
+def _fill(lines: list[str]) -> Trade:
     # Security descriptions may wrap. Read the execution columns from the right.
     if len(_EXECUTION.findall(" ".join(lines))) != 1:
         raise ValueError
@@ -46,16 +47,16 @@ def _fill(lines: list[str]) -> B3StockNegotiation:
         or (action == "Buy" and quantity < 0)
     ):
         raise ValueError
-    return B3StockNegotiation(
+    return Trade(
         code=lines[0],
-        action={"Buy": B3FixedIncomeAction.BUY, "Sell": B3FixedIncomeAction.SELL}[action],
+        action={"Buy": TransactionActions.buy, "Sell": TransactionActions.sell}[action],
         operation_date=datetime.strptime(trade_date, "%m/%d/%Y").date(),
         quantity=abs(quantity),
         price=unit_price,
     )
 
 
-def parse_pages(pages: list[str]) -> list[B3StockNegotiation]:
+def parse_pages(pages: list[str]) -> list[Trade]:
     # pypdf may put each cell on its own line or join an entire table row.
     pages = [" ".join(page.split()) for page in pages]
     text = " ".join(pages)
@@ -91,5 +92,5 @@ def parse_pages(pages: list[str]) -> list[B3StockNegotiation]:
     return fills
 
 
-def parse_confirmation(pdf: bytes) -> list[B3StockNegotiation]:
+def parse_confirmation(pdf: bytes) -> list[Trade]:
     return parse_pages(extract_pages(pdf))

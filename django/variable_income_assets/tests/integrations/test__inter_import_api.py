@@ -10,8 +10,8 @@ from rest_framework.test import APIClient
 from config.settings.base import BASE_API_URL
 
 from ...integrations import ptax
-from ...integrations.b3 import handlers
 from ...integrations.inter import import_service
+from ...integrations.trades import handlers
 from ...irpf_usd import build_usd_report
 from ...models import AssetClosedOperation, AssetReadModel, Transaction
 from ...service_layer.tasks import upsert_asset_read_model

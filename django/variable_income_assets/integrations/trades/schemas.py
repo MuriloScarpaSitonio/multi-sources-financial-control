@@ -1,0 +1,26 @@
+from dataclasses import dataclass
+from datetime import date
+from decimal import Decimal
+
+from pydantic import BaseModel, ConfigDict
+
+from ...choices import TransactionActions
+
+
+class Trade(BaseModel):
+    code: str
+    action: TransactionActions
+    operation_date: date
+    quantity: Decimal
+    price: Decimal
+
+    model_config = ConfigDict(frozen=True)
+
+
+@dataclass(frozen=True)
+class TradeRate:
+    value: Decimal | None
+    source: str
+
+
+type TradeRates = dict[tuple[str, date, TransactionActions], TradeRate]

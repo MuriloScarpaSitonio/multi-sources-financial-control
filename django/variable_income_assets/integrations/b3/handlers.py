@@ -10,8 +10,6 @@ from django.contrib.auth import get_user_model
 from django.db import transaction as djtransaction
 from django.utils import timezone
 
-from rest_framework.exceptions import ValidationError as DRFValidationError
-
 from ...adapters.key_value_store import get_dollar_conversion_rate
 from ...choices import (
     AssetObjectives,
@@ -23,10 +21,12 @@ from ...choices import (
     PassiveIncomeTypes,
 )
 from ...domain import events
-from ...models import Asset, AssetMetaData, PassiveIncome, Transaction
+from ...domain.models import Asset as DomainAsset
+from ...models import Asset, AssetMetaData, PassiveIncome
 from ...serializers import AssetSerializer, TransactionListSerializer
 from ...service_layer import messagebus
 from ...service_layer.unit_of_work import DjangoUnitOfWork
+from ..trades.handlers import apply_trades, existing_transactions, trade_assets
 from ._workbook import WorkbookSource
 from .movimentacao import parse_interest_payments, parse_movements
 from .negociacao import (
@@ -44,11 +44,9 @@ from .schemas import (
     B3FixedIncomeMovement,
     B3FixedIncomePosition,
     B3ProventoType,
-    B3StockNegotiation,
     B3StockPosition,
     B3TesouroMovement,
     B3TesouroPosition,
-    TradeRates,
 )
 from .tesouro import parse_tesouro_movements, parse_tesouro_positions
 
@@ -113,20 +111,6 @@ def _source_label(source: WorkbookSource | None) -> str | None:
     return str(source) if source is not None else None
 
 
-def _validation_message(exc: DRFValidationError) -> str:
-    # Flatten a serializer/domain ValidationError to a single readable message,
-    # dropping internal field names (e.g. "action" for a sell-exceeds-holdings).
-    detail = exc.detail
-    if isinstance(detail, dict):
-        messages: list = []
-        for value in detail.values():
-            messages.extend(value if isinstance(value, list | tuple) else [value])
-        return "; ".join(str(m) for m in messages)
-    if isinstance(detail, list | tuple):
-        return "; ".join(str(m) for m in detail)
-    return str(detail)
-
-
 def _build_description(position: B3FixedIncomePosition) -> str:
     base = _S_A_PATTERN.sub("", position.description).strip()
     if position.maturity_date is None:
@@ -147,16 +131,6 @@ def _bulk_fetch_fixed_br_metadata(codes) -> dict[str, AssetMetaData]:
             asset__isnull=True,
         )
     }
-
-
-def _bulk_fetch_existing_transactions(asset_ids) -> dict[int, set]:
-    # {asset_id: {(action, operation_date, quantity, price)}} for transaction dedup.
-    existing: dict[int, set] = defaultdict(set)
-    for asset_id, action, operation_date, quantity, price in Transaction.objects.filter(
-        asset_id__in=asset_ids
-    ).values_list("asset_id", "action", "operation_date", "quantity", "price"):
-        existing[asset_id].add((action, operation_date, quantity, price))
-    return existing
 
 
 def _bulk_fetch_existing_fixed_income_interests(asset_ids) -> dict[int, set]:
@@ -421,7 +395,7 @@ def _renda_fixa_actions(
         )
     }
     metadata_by_code = _bulk_fetch_fixed_br_metadata(existing_assets_by_code)
-    existing_tx_by_asset = _bulk_fetch_existing_transactions(
+    existing_tx_by_asset = existing_transactions(
         [asset.id for asset in existing_assets_by_code.values()]
     )
     existing_interest_by_asset = _bulk_fetch_existing_fixed_income_interests(
@@ -688,7 +662,7 @@ def _tesouro_actions(
         )
     }
     metadata_by_code = _bulk_fetch_fixed_br_metadata(existing_assets_by_isin)
-    existing_tx_by_asset = _bulk_fetch_existing_transactions(
+    existing_tx_by_asset = existing_transactions(
         [asset.id for asset in existing_assets_by_isin.values()]
     )
     price_updates: list[AssetMetaData] = []
@@ -794,7 +768,7 @@ def _run_with_rollback(
     }
 
 
-def _create_negociacao_asset(*, user, position: B3StockPosition) -> int:
+def _create_negociacao_asset(*, user, position: B3StockPosition) -> DomainAsset:
     context = {"request": _RequestContext(user)}
     asset_serializer = AssetSerializer(
         data={
@@ -807,28 +781,7 @@ def _create_negociacao_asset(*, user, position: B3StockPosition) -> int:
         context=context,
     )
     asset_serializer.is_valid(raise_exception=True)
-    return asset_serializer.save().id
-
-
-def _create_transaction(
-    *,
-    user,
-    asset_pk: int,
-    negotiation: B3StockNegotiation,
-    current_currency_conversion_rate: Decimal | None = None,
-) -> None:
-    data = {
-        "asset_pk": asset_pk,
-        "action": negotiation.action.value,
-        "price": str(negotiation.price),
-        "quantity": str(negotiation.quantity),
-        "operation_date": negotiation.operation_date.strftime("%d/%m/%Y"),
-    }
-    if current_currency_conversion_rate is not None:
-        data["current_currency_conversion_rate"] = str(current_currency_conversion_rate)
-    tx_serializer = TransactionListSerializer(data=data, context={"request": _RequestContext(user)})
-    tx_serializer.is_valid(raise_exception=True)
-    tx_serializer.save()
+    return asset_serializer.save()
 
 
 def _negociacao_actions(
@@ -849,140 +802,24 @@ def _negociacao_actions(
         ):
             position_by_code.setdefault(position.code, position)
 
-    return apply_negotiations(
+    def create_asset(code: str) -> DomainAsset | None:
+        position = position_by_code.get(code)
+        return _create_negociacao_asset(user=user, position=position) if position else None
+
+    return apply_trades(
         user=user,
-        negotiations=negotiations,
-        position_by_code=position_by_code,
-        has_position_file=posicao_path_resolved is not None,
-    )
-
-
-def trade_assets(user_id: int, codes: set[str], *, usd_only: bool) -> dict[str, Asset]:
-    assets = Asset.objects.filter(user_id=user_id, code__in=codes)
-    if usd_only:
-        assets = assets.filter(currency=Currencies.dollar)
-    by_code = {}
-    for asset in assets.order_by("id"):
-        by_code.setdefault(asset.code, asset)
-    return by_code
-
-
-def apply_negotiations(
-    *,
-    user,
-    negotiations: list[B3StockNegotiation],
-    position_by_code: dict[str, B3StockPosition],
-    has_position_file: bool,
-    usd_rates: TradeRates | None = None,
-) -> list[dict]:
-    by_code: dict[str, list[B3StockNegotiation]] = defaultdict(list)
-    for negotiation in negotiations:
-        by_code[negotiation.code].append(negotiation)
-
-    assets_by_code = trade_assets(user.pk, set(by_code), usd_only=usd_rates is not None)
-    existing_tx_by_asset = _bulk_fetch_existing_transactions(
-        [asset.id for asset in assets_by_code.values()]
-    )
-
-    actions: list[dict] = []
-
-    for code, code_negotiations in by_code.items():
-        asset = assets_by_code.get(code)
-        asset_action: dict | None = None
-
-        if asset is None:
-            position = position_by_code.get(code)
-            if position is None:
-                reason = (
-                    "ativo não cadastrado e sem linha correspondente na posição"
-                    if has_position_file
-                    else (
-                        "ativo não cadastrado; marque 'Criar ativos ausentes' "
-                        "e envie a posição para criá-lo"
-                    )
-                )
-                if usd_rates is not None:
-                    reason = "ativo não cadastrado em USD"
-                actions.append({"code": code, "action": "skipped", "reason": reason})
-                continue
-
-            new_asset_pk = _create_negociacao_asset(user=user, position=position)
-            asset_action = {
-                "code": code,
-                "type": position.type,
-                "action": "asset_created",
-                "asset_pk": new_asset_pk,
-                "description": position.description.strip(),
-            }
-            actions.append(asset_action)
-            asset_pk = new_asset_pk
-            existing: set = set()
-            description = position.description.strip()
-        else:
-            asset_pk = asset.id
-            description = asset.description
-            existing = existing_tx_by_asset[asset.id]
-
-        # Apply chronologically: B3 reports list trades most-recent-first, but the
-        # domain enforces a running balance (no selling more than held).
-        for negotiation in sorted(code_negotiations, key=lambda n: n.operation_date):
-            key = (
-                negotiation.action.value,
-                negotiation.operation_date,
-                negotiation.quantity,
-                negotiation.price,
+        trades=negotiations,
+        assets=trade_assets(user.pk, {row.code for row in negotiations}),
+        create_asset=create_asset,
+        missing_reason=(
+            "ativo não cadastrado e sem linha correspondente na posição"
+            if posicao_path_resolved is not None
+            else (
+                "ativo não cadastrado; marque 'Criar ativos ausentes' "
+                "e envie a posição para criá-lo"
             )
-            if key in existing:
-                continue
-
-            tx_payload = {
-                "action": negotiation.action.value,
-                "price": str(negotiation.price),
-                "quantity": str(negotiation.quantity),
-                "operation_date": negotiation.operation_date.isoformat(),
-            }
-            try:
-                rate = None
-                if usd_rates is not None:
-                    quote = usd_rates[code, negotiation.operation_date, negotiation.action]
-                    if quote.value is None:
-                        raise DRFValidationError(quote.source)
-                    rate = quote.value
-                    tx_payload.update(
-                        current_currency_conversion_rate=str(rate), rate_source=quote.source
-                    )
-                with djtransaction.atomic():
-                    _create_transaction(
-                        user=user,
-                        asset_pk=asset_pk,
-                        negotiation=negotiation,
-                        current_currency_conversion_rate=rate,
-                    )
-            except DRFValidationError as exc:
-                # e.g. a sell that exceeds holdings (partial history). Skip it and
-                # report it instead of aborting the whole import.
-                actions.append(
-                    {
-                        "code": code,
-                        "description": description,
-                        "action": "error",
-                        "reason": _validation_message(exc),
-                        "transaction": tx_payload,
-                    }
-                )
-                continue
-
-            actions.append(
-                {
-                    "code": code,
-                    "description": description,
-                    "action": "transaction_created",
-                    "asset_pk": asset_pk,
-                    "transaction": tx_payload,
-                }
-            )
-
-    return actions
+        ),
+    )
 
 
 def _make_renda_fixa_pipeline(

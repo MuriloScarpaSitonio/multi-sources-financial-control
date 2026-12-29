@@ -20,8 +20,8 @@ We apply these passages to the CHTR sale even when the proceeds stay in USD. Nei
 
 ## What the user sees
 
-1. Select **Importar Inter** beside **Importar B3** in the [Assets toolbar](../../../react/src/pages/private/Assets/Table/TopToolbar/index.tsx). Drop or choose a single PDF. Reuse the [B3 dialog](../../../react/src/pages/private/Assets/ImportB3/index.tsx) layout and [file drop area](../../../react/src/pages/private/Assets/ImportB3/FileDropArea.tsx) with single-file selection. Leave B3's multiple-file behavior intact.
-2. **Pré-visualizar** runs the import with `dry_run=true`. Use the [B3 report](../../../react/src/pages/private/Assets/ImportB3/B3ImportReport.tsx) to show trade actions, skipped symbols and errors. Include the USD price, portfolio rate and rate source in the trade details.
+1. Select **Importar Inter** beside **Importar B3** in the [Assets toolbar](../../../react/src/pages/private/Assets/Table/TopToolbar/index.tsx). Drop or choose a single PDF. Reuse the [shared dialog](../../../react/src/pages/private/Assets/Import/TradeImportDialog.tsx) layout and [file drop area](../../../react/src/pages/private/Assets/Import/FileDropArea.tsx) with single-file selection. Leave B3's multiple-file behavior intact.
+2. **Pré-visualizar** runs the import with `dry_run=true`. Use the [shared report](../../../react/src/pages/private/Assets/Import/ImportReport.tsx) to show trade actions, skipped symbols and errors. Include the USD price, portfolio rate and rate source in the trade details.
 3. Offer **Voltar** and **Aplicar** as in B3. **Aplicar** resubmits the file with `dry_run=false`, shows the resulting report and refreshes the assets, transactions, reports and indicators. Disable the button while the request is pending.
 
 ## Worked example
@@ -51,26 +51,26 @@ Group the uploaded PDF's fills by trade date and process dates chronologically. 
 
 For example, selling USD 600 at 5.20 and USD 400 at 5.60 gives every purchase that day a rate of **5.36**. Calculate `sum(quantity × price × sale_rate) / sum(quantity × price)` across sell fills. Use positive quantities and decimal arithmetic throughout. Round only the final stored rate to the [model's two decimal places](../../../django/variable_income_assets/models/write.py).
 
-Derive the seller's average from the open position's remaining BRL cost divided by remaining USD cost. Replay prior transactions in date and ID order, using portfolio prices and stored rates. A partial sale reduces both costs proportionally. A full sale clears both. A subsequent purchase starts a new position. Apply each date through B3 before computing the next date’s opening basis. Only successful writes carry forward. Exclude future transactions, closed positions and IRPF-only bonus values.
+Derive the seller's average from the open position's remaining BRL cost divided by remaining USD cost. Replay prior transactions in date and ID order, using portfolio prices and stored rates. A partial sale reduces both costs proportionally. A full sale clears both. A subsequent purchase starts a new position. Apply each date through the shared writer before computing the next date’s opening basis. Only successful writes carry forward. Exclude future transactions, closed positions and IRPF-only bonus values.
 
 ## Import behavior
 
-Follow [B3 negociações](../../../django/variable_income_assets/integrations/b3/handlers.py#L827-L941) without a position file. Inter supplies the PDF reader and the USD rate calculation. Share the trade processing logic after parsing so the two importers use the same rules for matching, duplicates, writes and reporting.
+Follow [B3 negociações](../../../django/variable_income_assets/integrations/b3/handlers.py#L787) without a position file. Inter supplies the PDF reader and the USD rate calculation. Both brokers use [the shared trade handler](../../../django/variable_income_assets/integrations/trades/handlers.py) for matching, duplicate detection, writes and reporting. Each broker can load independently of the other.
 
 Use multipart `POST assets/inter_import` with `file` and `dry_run` alongside the [B3 action](../../../django/variable_income_assets/views.py). As in the [B3 import service](../../../django/variable_income_assets/integrations/b3/import_service.py), run the same transaction on preview and apply. Roll it back for preview. Apply runs against the current database and returns the actual actions.
 
 - **Parsing.** Use `pypdf` to read Inter Securities / DriveWealth confirmation tables across pages. Read Symbol, Action, Quantity, Price and Trade Date (MM/DD/YYYY). Map Buy and Sell to the domain actions and convert negative sell quantities to their absolute values. Preserve fractional precision. Ignore fees, credits, net amounts, page headers and disclosures. Exclude dividends, positions and cash movements.
 - **File errors.** Reject multiple files, unreadable or unrelated PDFs and documents without a recognizable trade table. If the parser cannot reliably separate all executions, stop before applying a partial interpretation. Report the page and issue where possible. Keep account details and raw PDF text out of logs and fixtures.
 - **Asset matching.** Group fills by symbol. Load the user's USD assets in ID order and take the first match per symbol, following B3's code lookup. The confirmation contains no positions, so a missing symbol produces one `skipped` action (**Ignorado**, “ativo não cadastrado”) for the entire group. Continue with the next symbol.
-- **Duplicates.** Use [B3's existing transaction set](../../../django/variable_income_assets/integrations/b3/handlers.py#L151-L158) per asset. If action, date, quantity and price already match a saved transaction, omit that fill from the actions. Identical fills within a new file are both imported when the key was absent before the run.
-- **Writes.** Process each symbol's fills chronologically through [TransactionListSerializer](../../../django/variable_income_assets/serializers.py), passing the portfolio rate for USD trades. Use B3's per-fill savepoint. Return `transaction_created` on success. On a serializer validation error, roll back that fill, report `error` (**Erro**) with the transaction and reason, and continue. A rejected sale does not block other trades. Unexpected failures roll back the batch.
+- **Duplicates.** Use [the saved transaction set](../../../django/variable_income_assets/integrations/trades/handlers.py#L30) per asset. If action, date, quantity and price already match a saved transaction, omit that fill from the actions. Identical fills within a new file are both imported when the key was absent before the run.
+- **Writes.** Process each symbol's fills chronologically through [TransactionListSerializer](../../../django/variable_income_assets/serializers.py), passing the portfolio rate for USD trades. The shared writer uses a savepoint per fill. Return `transaction_created` on success. On a serializer validation error, roll back that fill, report `error` (**Erro**) with the transaction and reason, and continue. A rejected sale does not block other trades. Unexpected failures roll back the batch.
 
 ### Other cases
 
 | Case | Behavior |
 | --- | --- |
 | Purchase and sale of the same symbol on one date | Use the opening average rate. Leave quantity validation to the same transaction serializer as B3. |
-| No seller has an opening rate | Use the purchase date’s PTAX. Missing symbols still get one skip per symbol. A sale with a known opening rate contributes to same-day purchases even if B3 rejects that sale. |
+| No seller has an opening rate | Use the purchase date’s PTAX. Missing symbols still get one skip per symbol. A sale with a known opening rate contributes to same-day purchases even if the serializer rejects that sale. |
 | Missing daily quote or unavailable PTAX service during import | Identify the missing date and quote. Mark affected purchases as errors. |
 
 ## Historical PTAX in the IRPF report

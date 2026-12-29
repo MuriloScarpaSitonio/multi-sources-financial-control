@@ -5,11 +5,9 @@ from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 
 from ...choices import TransactionActions
-from ...models import Transaction
+from ...models import Asset, Transaction
 from .. import ptax
-from ..b3.handlers import trade_assets
-from ..b3.schemas import B3FixedIncomeAction as Action
-from ..b3.schemas import B3StockNegotiation, TradeRate, TradeRates
+from ..trades.schemas import Trade, TradeRate, TradeRates
 
 _CENT = Decimal("0.01")
 
@@ -39,16 +37,15 @@ class _Position:
 
 
 def daily_portfolio_rates(
-    *, user_id: int, fills: list[B3StockNegotiation]
-) -> Iterator[tuple[list[B3StockNegotiation], TradeRates]]:
+    *, assets: dict[str, Asset], fills: list[Trade]
+) -> Iterator[tuple[list[Trade], TradeRates]]:
     """Apply each group before requesting the next so only successful writes carry forward."""
-    assets = trade_assets(user_id, {f.code for f in fills}, usd_only=True)
     positions = {code: _Position() for code in assets}
     codes = {a.pk: a.code for a in assets.values()}
     by_day = defaultdict(list)
     missing = set()
     for fill in sorted(fills, key=lambda f: f.operation_date):
-        # B3 reports a missing symbol once, even if it appears on several dates.
+        # Report a missing symbol once, even if it appears on several dates.
         if fill.code not in assets:
             if fill.code in missing:
                 continue
@@ -72,7 +69,7 @@ def daily_portfolio_rates(
         sellers = {}
         proceeds = converted = Decimal()
         for row in rows:
-            if row.action != Action.SELL:
+            if row.action != TransactionActions.sell:
                 continue
             rate = positions[row.code].rate
             if rate:
@@ -83,9 +80,9 @@ def daily_portfolio_rates(
                 quote = TradeRate(rate.quantize(_CENT, ROUND_HALF_UP), row.code)
             else:
                 quote = TradeRate(None, f"{row.code}: sem custo de aquisição em dólar")
-            rates[row.code, day, Action.SELL] = quote
+            rates[row.code, day, TransactionActions.sell] = quote
 
-        buyers = {row.code for row in rows if row.action == Action.BUY}
+        buyers = {row.code for row in rows if row.action == TransactionActions.buy}
         if buyers:
             if proceeds:
                 buy = TradeRate(
@@ -98,7 +95,10 @@ def daily_portfolio_rates(
                         {
                             d
                             for d, group in by_day.items()
-                            if any(f.code in assets and f.action == Action.BUY for f in group)
+                            if any(
+                                f.code in assets and f.action == TransactionActions.buy
+                                for f in group
+                            )
                         }
                     )
                 daily = quotes.get(day)
@@ -108,6 +108,6 @@ def daily_portfolio_rates(
                     else TradeRate(None, f"PTAX de compra indisponível em {day:%d/%m/%Y}")
                 )
             for code in buyers:
-                rates[code, day, Action.BUY] = buy
+                rates[code, day, TransactionActions.buy] = buy
 
         yield group, rates
