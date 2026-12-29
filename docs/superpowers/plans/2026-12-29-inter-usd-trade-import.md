@@ -97,12 +97,12 @@ Keep the source links, article numbers and short Portuguese excerpts beside the 
 
 **Files:** Create `integrations/inter/rates.py` and `tests/integrations/test__inter_rates.py`.
 
-**Interface:** `portfolio_rates(*, user_id: int, fills: list[B3StockNegotiation]) -> dict[tuple[str, date, B3FixedIncomeAction], TradeRate]`. Key by symbol, trade date and action. Consume tasks 1, 3 and 4.
+**Interface:** `daily_portfolio_rates(*, user_id: int, fills: list[B3StockNegotiation]) -> Iterator[tuple[list[B3StockNegotiation], TradeRates]]`. Key by symbol, trade date and action. Consume tasks 1, 3 and 4.
 
 - [ ] Write `test_only_pdf_sales_fund_purchases`. With CHTR at 5.59, assert all seven example rates equal `Decimal("5.59")`, including the USD 139.91 excess. Remove the sale from the PDF while keeping it in the database and assert purchases use that day's PTAX. Include a matching saved sale still in the PDF and verify it contributes once.
 - [ ] Write `test_sales_weighted_by_gross_usd`. USD 600 at 5.20 and USD 400 at 5.60 give `Decimal("5.36")` on purchases. Each sale retains its own rate. Reverse the fill order and repeat. Cover sell-only dates, partial sales, full closure, reopening, a same-symbol repurchase and a later trade that must not change a backdated result.
 - [ ] Run `uv run pytest variable_income_assets/tests/integrations/test__inter_rates.py -q` and confirm the missing calculator.
-- [ ] Resolve the same USD assets as task 4. Replay the user's relevant holdings by date and ID with portfolio `price` and stored rates. Reduce remaining BRL and USD costs proportionally on a partial sale and clear both on closure. For each trade date take the opening ratio of BRL cost to USD cost. Incorporate earlier imported dates once, excluding already saved duplicates from the simulated writes.
+- [ ] Resolve the same USD assets as task 4. Replay the user's relevant holdings by date and ID with portfolio `price` and stored rates. Reduce remaining BRL and USD costs proportionally on a partial sale and clear both on closure. For each trade date take the opening ratio of BRL cost to USD cost. Apply each group through B3 before reading the next date’s opening position. This includes saved matches once and excludes failed writes.
 - [ ] Calculate the day's purchase rate from PDF sales with known opening rates before saving any fill. Weight by positive `quantity × price`. For purchase-only dates use task 1's buy quote. Quantize once when providing the serializer's two-decimal value. Identify sources by ticker, weighted tickers or PTAX date. Report an unavailable purchase quote as a row error with its date. Keep this separate from a missing symbol, which B3 skips.
 - [ ] Rerun the task tests with mocked quotes. Confirm the seven-fill case needs no quote request and that a missing PTAX date leaves other dates usable.
 - [ ] Commit the rate calculation and tests.

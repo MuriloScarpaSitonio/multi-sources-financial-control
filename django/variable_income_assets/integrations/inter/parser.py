@@ -11,6 +11,8 @@ from ..b3.schemas import B3FixedIncomeAction, B3StockNegotiation
 _HEADER = (
     "Symbol Security A/CType Action Execution Time Quantity Price Trade Date Settle Date Capacity"
 )
+_PAGE = re.compile(r"\bPage (\d+) of (\d+)\b")
+_EXECUTION = re.compile(r"\b(?:Buy|Sell) \d{1,2}:\d{2}:\d{2} [AP]M\b")
 _NET = re.compile(r"Net Amount \(?\$[\d,.]+\)?")
 
 
@@ -29,6 +31,8 @@ def extract_pages(pdf: bytes) -> list[str]:
 
 def _fill(lines: list[str]) -> B3StockNegotiation:
     # Security descriptions may wrap. Read the execution columns from the right.
+    if len(_EXECUTION.findall(" ".join(lines))) != 1:
+        raise ValueError
     action, _, _, qty, price, trade_date, _, _ = lines[-8:]
     quantity = Decimal(qty.replace(",", ""))
     unit_price = Decimal(price.replace(",", ""))
@@ -52,19 +56,26 @@ def _fill(lines: list[str]) -> B3StockNegotiation:
 
 
 def parse_pages(pages: list[str]) -> list[B3StockNegotiation]:
-    text = " ".join(" ".join(pages).split())
+    # pypdf may put each cell on its own line or join an entire table row.
+    pages = [" ".join(page.split()) for page in pages]
+    text = " ".join(pages)
     if not all(
         label in text for label in ("Inter Securities", "DriveWealth", "Transaction Confirmation")
     ):
         raise InterParserError("O PDF não é uma confirmação de negociação do Inter.")
     fills = []
-    for page, contents in enumerate(pages, 1):
-        # pypdf may put each cell on its own line or join an entire table row.
-        table = " ".join(contents.split())
-        if "Symbol Security" not in table and "Principal Amount" not in table:
+    numbered = _PAGE.search(text)
+    for page, table in enumerate(pages, 1):
+        if not table or (numbered and _PAGE.findall(table) != [(str(page), str(len(pages)))]):
+            raise InterParserError(f"Página {page} ausente, ilegível ou fora de sequência.")
+        if (
+            not _EXECUTION.search(table)
+            and "Symbol Security" not in table
+            and "Principal Amount" not in table
+        ):
             continue
         try:
-            body = table.split(_HEADER, 1)[1].split(" Page ", 1)[0].strip()
+            body = _PAGE.split(table.split(_HEADER, 1)[1], maxsplit=1)[0].strip()
             *rows, remainder = _NET.split(body)
             if not rows or remainder.strip():
                 raise ValueError

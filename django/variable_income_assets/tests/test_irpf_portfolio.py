@@ -269,3 +269,54 @@ def test_usd_legacy_and_remaining_basis_use_ptax(stock_usa_asset, monkeypatch):
     assert position.cost(legacy=True)["normalized_total_invested"] == Decimal(600)
     assert position.cost(legacy=False)["normalized_total_invested"] == Decimal(680)
     assert report.sales[asset.pk, 1].gain == Decimal(96)
+
+
+def test_missing_sale_quote_keeps_monthly_gain_but_withholds_annual_total(
+    stock_usa_asset, monkeypatch, capsys
+):
+    asset = stock_usa_asset
+    trade(asset, date(2024, 12, 2), TransactionActions.buy, "2", "10", "4")
+    trade(asset, date(2025, 1, 2), TransactionActions.sell, "1", "15", "4")
+    trade(asset, date(2025, 2, 3), TransactionActions.sell, "1", "15", "4")
+    monkeypatch.setattr(
+        ptax,
+        "fetch_daily_ptax",
+        lambda days: {
+            d: ptax.DailyPtax(Decimal("4"), None if d.month == 2 else Decimal("5")) for d in days
+        },
+    )
+    scripts.print_irpf_infos(user_pk=asset.user_id, year=2025, debug=2)
+    output = capsys.readouterr().out
+    assert "02/2025: total incompleto" in output
+    assert "01/2025" in output and "roi = R$ 35" in output
+    assert "Declare que teve lucro total" not in output
+    assert "Lucro parcial de R$ 35" in output
+
+
+def test_reopened_position_ignores_missing_quotes_from_prior_closed_year(
+    stock_usa_asset, monkeypatch
+):
+    from variable_income_assets.irpf_usd import build_usd_report
+
+    asset = stock_usa_asset
+    trade(asset, date(2023, 12, 1), TransactionActions.buy, "10", "10", "4")
+    trade(asset, date(2024, 1, 2), TransactionActions.sell, "10", "12", "4")
+    day = date(2025, 1, 2)
+    trade(asset, day, TransactionActions.buy, "1", "12", "4")
+    monkeypatch.setattr(
+        ptax, "fetch_daily_ptax", lambda days: {day: ptax.DailyPtax(Decimal("5"), None)}
+    )
+    report = build_usd_report(user_pk=asset.user_id, year=2025)
+    assert report.positions[asset.pk].brl == Decimal("60")
+    assert not report.warnings
+
+
+def test_portfolio_queryset_limits_usd_holdings(stock_usa_asset, crypto_asset, monkeypatch, capsys):
+    for asset in (stock_usa_asset, crypto_asset):
+        trade(asset, date(2025, 1, 2), TransactionActions.buy, "1", "12", "4")
+    monkeypatch.setattr(
+        ptax, "fetch_daily_ptax", lambda days: {d: ptax.DailyPtax(Decimal("5"), None) for d in days}
+    )
+    scripts._print_assets_portfolio(Asset.objects.filter(pk=stock_usa_asset.pk), year=2025)
+    output = capsys.readouterr().out
+    assert stock_usa_asset.code in output and crypto_asset.code not in output

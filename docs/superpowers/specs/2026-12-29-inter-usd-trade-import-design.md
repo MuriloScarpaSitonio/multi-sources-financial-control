@@ -1,6 +1,6 @@
 # Inter USD trade import and historical PTAX for IRPF
 
-**29 December 2026 · Draft for review**
+**29 December 2026 · Implementation notes**
 
 Import one Inter Securities trade confirmation from **Ativos**. Keep one transaction per fill. For portfolio tracking, only same-day sales in the uploaded PDF fund its purchases. For IRPF, look up historical PTAX when generating the report for **all USD transactions**, including existing and manually entered trades.
 
@@ -47,11 +47,11 @@ Group the uploaded PDF's fills by trade date and process dates chronologically. 
 | Sale, with or without purchases | That asset's average portfolio rate immediately before the sale. |
 | Purchases on a day when the user sells one asset | All purchases inherit the sold asset's rate, including any amount above the sale proceeds. |
 | Purchases on a day when the user sells several assets | Each purchase gets the average of the sold assets' rates weighted by their respective gross USD proceeds. Each sale retains its own rate. |
-| Purchases only | Use that date's PTAX. Proposed quote for purchases is `cotacaoCompra`. |
+| Purchases only | Use that date’s PTAX `cotacaoCompra`. |
 
 For example, selling USD 600 at 5.20 and USD 400 at 5.60 gives every purchase that day a rate of **5.36**. Calculate `sum(quantity × price × sale_rate) / sum(quantity × price)` across sell fills. Use positive quantities and decimal arithmetic throughout. Round only the final stored rate to the [model's two decimal places](../../../django/variable_income_assets/models/write.py).
 
-Derive the seller's average from the open position's remaining BRL cost divided by remaining USD cost. Replay prior transactions in date and ID order, using portfolio prices and stored rates. A partial sale reduces both costs proportionally. A full sale clears both. A subsequent purchase starts a new position. Carry earlier dates in this import into later dates. Exclude future transactions, closed positions and IRPF-only bonus values.
+Derive the seller's average from the open position's remaining BRL cost divided by remaining USD cost. Replay prior transactions in date and ID order, using portfolio prices and stored rates. A partial sale reduces both costs proportionally. A full sale clears both. A subsequent purchase starts a new position. Apply each date through B3 before computing the next date’s opening basis. Only successful writes carry forward. Exclude future transactions, closed positions and IRPF-only bonus values.
 
 ## Import behavior
 
@@ -65,11 +65,12 @@ Use multipart `POST assets/inter_import` with `file` and `dry_run` alongside the
 - **Duplicates.** Use [B3's existing transaction set](../../../django/variable_income_assets/integrations/b3/handlers.py#L151-L158) per asset. If action, date, quantity and price already match a saved transaction, omit that fill from the actions. Identical fills within a new file are both imported when the key was absent before the run.
 - **Writes.** Process each symbol's fills chronologically through [TransactionListSerializer](../../../django/variable_income_assets/serializers.py), passing the portfolio rate for USD trades. Use B3's per-fill savepoint. Return `transaction_created` on success. On a serializer validation error, roll back that fill, report `error` (**Erro**) with the transaction and reason, and continue. A rejected sale does not block other trades. Unexpected failures roll back the batch.
 
-### Proposed behavior for cases outside the example
+### Other cases
 
-| Case | Proposed behavior |
+| Case | Behavior |
 | --- | --- |
 | Purchase and sale of the same symbol on one date | Use the opening average rate. Leave quantity validation to the same transaction serializer as B3. |
+| No seller has an opening rate | Use the purchase date’s PTAX. Missing symbols still get one skip per symbol. A sale with a known opening rate contributes to same-day purchases even if B3 rejects that sale. |
 | Missing daily quote or unavailable PTAX service during import | Identify the missing date and quote. Mark affected purchases as errors. |
 
 ## Historical PTAX in the IRPF report
@@ -87,7 +88,7 @@ Use the [BCB daily dollar series](https://dadosabertos.bcb.gov.br/dataset/dolar-
 | Acquisition cost | [Question 21, p. 15][faq] — “cotação de compra […] na data da compra” | `cotacaoCompra` on the purchase date. |
 | Sale proceeds | [Question 21, pp. 15–16][settlement] — “cotação de venda […] na data da liquidação da operação” | `cotacaoVenda` on `operation_date`, the [trade-date approximation](#worked-example) for settlement. |
 
-Preserve published precision until monetary totals are displayed. If PTAX is unavailable, generate the report for unaffected assets and flag each affected asset with the missing date and quote. Keep the missing amounts identifiable so readers can tell which totals are incomplete.
+Preserve published precision until monetary totals are displayed. If PTAX is unavailable, generate the report for unaffected assets and flag each affected asset with the missing date and quote. If an affected month cannot be classified, label gains from the remaining exempt months as partial and omit the annual declaration instruction for that category.
 
 ### Report calculations
 

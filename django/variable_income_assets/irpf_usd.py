@@ -24,6 +24,7 @@ class Position:
     gross_usd: Decimal = Decimal()
     gross_brl: Decimal = Decimal()
     incomplete: bool = False
+    missing_quotes: set[str] = field(default_factory=set)
 
     def cost(self, *, legacy: bool) -> dict[str, Decimal]:
         ratio = self.quantity / self.bought if legacy else Decimal(1)
@@ -100,16 +101,22 @@ def build_usd_report(*, user_pk: int, year: int) -> UsdReport:
         selling = trade.action == TransactionActions.sell
         quote = quotes.get(day, ptax.DailyPtax(None, None))
         rate = quote.sell if selling else quote.buy
-        if rate is None and (not selling or day.year == year):
-            side = "cotacaoVenda" if selling else "cotacaoCompra"
-            report.warnings.add(f"{trade.asset.code} — {day:%d/%m/%Y}: PTAX {side} indisponível")
         if not selling:
+            if rate is None:
+                pos.missing_quotes.add(
+                    f"{trade.asset.code} — {day:%d/%m/%Y}: PTAX cotacaoCompra indisponível"
+                )
             pos.buy(qty, trade.irpf_price * qty, rate)
             continue
         if pos.quantity < qty:
             report.warnings.add(f"{trade.asset.code} — {day:%d/%m/%Y}: saldo insuficiente")
         cost = pos.sell(qty)
         if day.year == year:
+            report.warnings.update(pos.missing_quotes)
+            if rate is None:
+                report.warnings.add(
+                    f"{trade.asset.code} — {day:%d/%m/%Y}: PTAX cotacaoVenda indisponível"
+                )
             sale = report.sales.setdefault((key, day.month), MonthlySale(trade.asset))
             if cost is None or rate is None:
                 sale.incomplete = True
@@ -119,4 +126,7 @@ def build_usd_report(*, user_pk: int, year: int) -> UsdReport:
                 sale.gain += proceeds - cost
         if pos.quantity == 0:
             report.positions.pop(key)
+    # Earlier closed positions affect neither this year's sales nor its ending balance.
+    for pos in report.positions.values():
+        report.warnings.update(pos.missing_quotes)
     return report

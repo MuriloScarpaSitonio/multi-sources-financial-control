@@ -1,4 +1,5 @@
 from collections import defaultdict
+from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
@@ -37,27 +38,37 @@ class _Position:
         return self.brl / self.usd if self.usd else None
 
 
-def portfolio_rates(*, user_id: int, fills: list[B3StockNegotiation]) -> TradeRates:
-    """Use the opening cost of each seller, independently of whether its fill is new."""
+def daily_portfolio_rates(
+    *, user_id: int, fills: list[B3StockNegotiation]
+) -> Iterator[tuple[list[B3StockNegotiation], TradeRates]]:
+    """Apply each group before requesting the next so only successful writes carry forward."""
     assets = trade_assets(user_id, {f.code for f in fills}, usd_only=True)
-    if not assets:
-        return {}
     positions = {code: _Position() for code in assets}
-    by_day = defaultdict(list)
-    for fill in fills:
-        if fill.code in assets:
-            by_day[fill.operation_date].append(fill)
-    history = defaultdict(list)
     codes = {a.pk: a.code for a in assets.values()}
-    for tx in Transaction.objects.filter(
-        asset_id__in=codes, operation_date__lte=max(by_day)
-    ).order_by("operation_date", "pk"):
-        history[tx.operation_date].append(tx)
+    by_day = defaultdict(list)
+    missing = set()
+    for fill in sorted(fills, key=lambda f: f.operation_date):
+        # B3 reports a missing symbol once, even if it appears on several dates.
+        if fill.code not in assets:
+            if fill.code in missing:
+                continue
+            missing.add(fill.code)
+        by_day[fill.operation_date].append(fill)
 
-    rates: TradeRates = {}
+    previous = None
     quotes: dict[date, ptax.DailyPtax] | None = None
-    for day in sorted(history.keys() | by_day.keys()):
-        rows = by_day.get(day, [])
+    for day, group in by_day.items():
+        history = Transaction.objects.filter(asset_id__in=codes, operation_date__lt=day)
+        if previous is not None:
+            history = history.filter(operation_date__gte=previous)
+        for tx in history.order_by("operation_date", "pk"):
+            if tx.quantity is not None:
+                positions[codes[tx.asset_id]].record(
+                    tx.action, tx.quantity, tx.price, tx.current_currency_conversion_rate
+                )
+        previous = day
+        rows = [row for row in group if row.code in assets]
+        rates: TradeRates = {}
         sellers = {}
         proceeds = converted = Decimal()
         for row in rows:
@@ -87,7 +98,7 @@ def portfolio_rates(*, user_id: int, fills: list[B3StockNegotiation]) -> TradeRa
                         {
                             d
                             for d, group in by_day.items()
-                            if any(f.action == Action.BUY for f in group)
+                            if any(f.code in assets and f.action == Action.BUY for f in group)
                         }
                     )
                 daily = quotes.get(day)
@@ -99,18 +110,4 @@ def portfolio_rates(*, user_id: int, fills: list[B3StockNegotiation]) -> TradeRa
             for code in buyers:
                 rates[code, day, Action.BUY] = buy
 
-        # Existing fills contribute to the day's exchange rate but enter history only once.
-        saved = set()
-        for tx in history.get(day, []):
-            code = codes[tx.asset_id]
-            saved.add((code, tx.action, tx.quantity, tx.price))
-            positions[code].record(
-                tx.action, tx.quantity, tx.price, tx.current_currency_conversion_rate
-            )
-        for row in rows:
-            if (row.code, row.action, row.quantity, row.price) in saved:
-                continue
-            value = rates[row.code, day, row.action].value
-            if value is not None:
-                positions[row.code].record(row.action, row.quantity, row.price, value)
-    return rates
+        yield group, rates

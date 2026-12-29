@@ -11,19 +11,21 @@ from config.settings.base import BASE_API_URL
 
 from ...integrations import ptax
 from ...integrations.b3 import handlers
+from ...integrations.inter import import_service
 from ...irpf_usd import build_usd_report
 from ...models import AssetClosedOperation, AssetReadModel, Transaction
 from ...service_layer.tasks import upsert_asset_read_model
 from ..conftest import AssetMetaDataFactory, TransactionFactory
 from .test__inter_parser import PDF
-from .test__inter_rates import DAY, holding
+from .test__inter_rates import DAY, fill, holding
 
 pytestmark = pytest.mark.django_db
 URL = f"/{BASE_API_URL}assets/inter_import"
 
 
 @pytest.fixture
-def portfolio(user):
+def portfolio(user, monkeypatch):
+    monkeypatch.setattr(timezone, "localdate", lambda: date(2026, 12, 29))
     assets = {}
     for code, rate in (("CHTR", "5.59"), ("URA", "5.37"), ("NXE", "5.11")):
         asset = holding(user, code, rate)
@@ -159,3 +161,65 @@ def test_missing_dry_run_cannot_write(client, portfolio):
     )
     assert response.status_code == 400
     assert snapshot() == before
+
+
+def test_failed_purchase_cannot_fund_later_sales(client, portfolio, monkeypatch):
+    prior = date(2026, 12, 22)
+    rows = [
+        fill("URA", "SELL", 1),
+        fill("NXE", "BUY", 1),
+        fill("URA", "BUY", Decimal("10.000000001"), prior),
+    ]
+    monkeypatch.setattr(import_service, "parse_confirmation", lambda pdf: rows)
+    monkeypatch.setattr(
+        ptax, "fetch_daily_ptax", lambda days: {prior: ptax.DailyPtax(Decimal("6"), None)}
+    )
+    preview = upload(client, True)
+    assert preview == upload(client)
+    assert [r["action"] for r in preview] == ["error", "transaction_created", "transaction_created"]
+    assert set(
+        Transaction.objects.filter(operation_date=DAY).values_list(
+            "current_currency_conversion_rate", flat=True
+        )
+    ) == {Decimal("5.37")}
+
+
+def test_partial_close_reopen_and_missing_quote(client, portfolio, monkeypatch):
+    asset = portfolio["URA"]
+    Transaction.objects.filter(asset=asset).update(current_currency_conversion_rate=4)
+    TransactionFactory(
+        asset=asset, action="SELL", price=20, quantity=5, operation_date=date(2026, 1, 5)
+    )
+    TransactionFactory(
+        asset=asset,
+        action="BUY",
+        price=100,
+        quantity=5,
+        current_currency_conversion_rate=6,
+        operation_date=date(2026, 2, 2),
+    )
+    before, after, missing = date(2026, 12, 18), date(2026, 12, 21), date(2026, 12, 22)
+    monkeypatch.setattr(
+        ptax, "fetch_daily_ptax", lambda days: {after: ptax.DailyPtax(Decimal("5.78"), None)}
+    )
+    rows = [
+        fill("URA", "SELL", 10, before),
+        fill("UNKNOWN", "BUY", 1, before),
+        fill("URA", "BUY", 5, after),
+        fill("URA", "BUY", 5, missing),
+        fill("UNKNOWN", "BUY", 2, missing),
+        fill("URA", "SELL", 2),
+        fill("URA", "BUY", 1),
+    ]
+    monkeypatch.setattr(import_service, "parse_confirmation", lambda pdf: rows)
+    preview = upload(client, True)
+    assert preview == upload(client)
+    assert [r["code"] for r in preview if r["action"] == "skipped"] == ["UNKNOWN"]
+    assert [r["transaction"]["operation_date"] for r in preview if r["action"] == "error"] == [
+        missing.isoformat()
+    ]
+    assert list(
+        Transaction.objects.filter(asset=asset, operation_date__gte=before)
+        .order_by("operation_date", "pk")
+        .values_list("current_currency_conversion_rate", flat=True)
+    ) == [Decimal("5.00"), Decimal("5.78"), Decimal("5.78"), Decimal("5.78")]

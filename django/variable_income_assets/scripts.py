@@ -142,8 +142,9 @@ def _print_assets_portfolio(
     if usd is None:
         user_id = qs.filter(currency=Currencies.dollar).values_list("user_id", flat=True).first()
         usd = build_usd_report(user_pk=user_id, year=year) if user_id else UsdReport()
+    selected = set(qs.filter(pk__in=usd.positions).values_list("pk", flat=True))
     for pk, pos in usd.positions.items():
-        if not pos.quantity or pos.incomplete:
+        if pk not in selected or not pos.quantity or pos.incomplete:
             continue
         assets.append(
             dict(
@@ -513,7 +514,15 @@ def _print_exempt_sales(monthly, year, asset_type, label, debug):
                 f"\t\t\tDeclare que teve prejuízo de R$ {losses:n} em operações "
                 f"no mês {month:02d}/{year} ({loss_section})\n"
             )
-    if profits:
+    incomplete = any(
+        sale.incomplete
+        for (kind, _), sales in monthly.items()
+        if kind == asset_type
+        for sale in sales
+    )
+    if profits and incomplete:
+        results.append(f"\t\tLucro parcial de R$ {profits:n} — total anual incompleto.\n")
+    elif profits:
         results.append(f"\t\tDeclare que teve lucro total de R$ {profits:n} na {profit_section}\n")
     if results:
         print(
