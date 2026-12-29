@@ -22,7 +22,7 @@ We apply these passages to the CHTR sale even when the proceeds stay in USD. Nei
 
 1. Select **Importar Inter** beside **Importar B3** in the [Assets toolbar](../../../react/src/pages/private/Assets/Table/TopToolbar/index.tsx). Drop or choose a single PDF. Reuse the [shared dialog](../../../react/src/pages/private/Assets/Import/TradeImportDialog.tsx) layout and [file drop area](../../../react/src/pages/private/Assets/Import/FileDropArea.tsx) with single-file selection. Leave B3's multiple-file behavior intact.
 2. **Pré-visualizar** runs the import with `dry_run=true`. Use the [shared report](../../../react/src/pages/private/Assets/Import/ImportReport.tsx) to show trade actions, skipped symbols and errors. Include the USD price, portfolio rate and rate source in the trade details.
-3. Edit or supply a missing portfolio rate in **Cotação do dólar na carteira**. Each transaction has its own input, labeled with its PDF execution number, symbol, side and date. Quantity and price appear below it. The preview refreshes automatically. Restore an individual rate to undo an edit. Returning to file selection clears edits.
+3. Edit or supply a missing portfolio rate in the **Dólar** field on the transaction’s table row. The row shows the execution number, side, quantity, price and trade date. The rate source appears beneath the input. The preview refreshes automatically. Restore an individual rate to undo an edit. Returning to file selection clears edits.
 4. Offer **Voltar** and **Aplicar** as in B3. **Aplicar** resubmits the file with `dry_run=false`, shows the resulting report and refreshes the assets, transactions, reports and indicators. Disable the button while the request is pending.
 
 ## Worked example

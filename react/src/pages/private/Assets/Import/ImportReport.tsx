@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { createContext, useContext, useMemo, useState, type ReactNode } from "react";
 
 import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import FilterListIcon from "@mui/icons-material/FilterList";
@@ -91,13 +91,13 @@ const TX_ACTION_LABELS: Record<string, string> = {
 };
 
 // "Compra 100 @ 21.71 em 11/06/2026"
-const formatTransaction = (tx: ImportTransaction): string => {
+const formatTransaction = (tx: ImportTransaction, editing = false): string => {
   const action = TX_ACTION_LABELS[tx.action] ?? tx.action;
   const fill = tx.fill_id ? `#${tx.fill_id} · ` : "";
-  if (tx.current_currency_conversion_rate) {
-    return `${fill}${action} ${tx.quantity} @ US$ ${tx.price} em ${formatDateBr(tx.operation_date)} · Dólar R$ ${tx.current_currency_conversion_rate} (${tx.rate_source})`;
-  }
-  return `${action} ${tx.quantity} @ ${tx.price} em ${formatDateBr(tx.operation_date)}`;
+  const currency = tx.fill_id || tx.current_currency_conversion_rate ? "US$ " : "";
+  const trade = `${fill}${action} ${tx.quantity} @ ${currency}${tx.price} em ${formatDateBr(tx.operation_date)}`;
+  if (editing || !tx.current_currency_conversion_rate) return trade;
+  return `${trade} · Dólar R$ ${tx.current_currency_conversion_rate} (${tx.rate_source})`;
 };
 
 // These chips label an outcome (not a status), so render them as outlined tags
@@ -183,9 +183,9 @@ const ISSUE_LEVEL = new Set(["skipped", "error"]);
 
 // Aggregate an operation's actions by asset: every same-code row hangs off a
 // single asset parent (its transactions, incomes, etc. as nested subRows). When
-// the op has no asset-level row for that code, synthesize one. Issues
-// (skipped/error) and code-less rows stay standalone.
-const buildReportRows = (actions: ImportActionEntry[]): ReportRow[] => {
+// the op has no asset-level row for that code, synthesize one. Only editable
+// transactions with errors stay grouped with their asset.
+const buildReportRows = (actions: ImportActionEntry[], editing: boolean): ReportRow[] => {
   const order: string[] = [];
   const byCode = new Map<string, ImportActionEntry[]>();
 
@@ -207,10 +207,12 @@ const buildReportRows = (actions: ImportActionEntry[]): ReportRow[] => {
     }
 
     const parents = group.filter((a) => ASSET_LEVEL.has(a.action));
-    const issues = group.filter((a) => ISSUE_LEVEL.has(a.action));
+    const issues: ImportActionEntry[] = [];
     const events: ImportActionEntry[] = [];
     for (const a of group) {
-      if (EVENT_LEVEL.has(a.action)) events.push(a);
+      // Keep an editable transaction in the same row when a missing quote is resolved.
+      if (EVENT_LEVEL.has(a.action) || (editing && a.transaction?.fill_id)) events.push(a);
+      else if (ISSUE_LEVEL.has(a.action)) issues.push(a);
       // renda_fixa/tesouro bundle their transactions on the "created" entry
       if (isAssetCreated(a.action) && a.transactions?.length) {
         a.transactions.forEach((tx) =>
@@ -253,8 +255,20 @@ const CodeCell = ({ row }: { row: Row<ReportRow> }) => {
   );
 };
 
+type RenderRate = (entry: ImportActionEntry) => ReactNode;
+const RateContext = createContext<RenderRate | undefined>(undefined);
+
 const DetailCell = ({ row }: { row: Row<ReportRow> }) => {
   const entry = row.original;
+  const renderRate = useContext(RateContext);
+  if (renderRate && entry.transaction?.fill_id) {
+    return (
+      <Stack>
+        <span>{formatTransaction(entry.transaction, true)}</span>
+        {entry.reason && <Typography variant="caption">{entry.reason}</Typography>}
+      </Stack>
+    );
+  }
   if (entry.action === SYNTHETIC_ASSET) return null;
   if (entry.action === TRANSACTION_CREATED && entry.transaction)
     return <>{formatTransaction(entry.transaction)}</>;
@@ -279,6 +293,16 @@ const REPORT_COLUMNS: Column<ReportRow>[] = [
       ),
   },
   { id: "detail", header: "Detalhe", accessorFn: () => "", Cell: DetailCell },
+];
+
+const RateCell = ({ row }: { row: Row<ReportRow> }) => {
+  const renderRate = useContext(RateContext);
+  return row.original.transaction?.fill_id ? renderRate?.(row.original) : null;
+};
+
+const EDITABLE_COLUMNS: Column<ReportRow>[] = [
+  ...REPORT_COLUMNS,
+  { id: "rate", header: "Dólar", size: 185, Cell: RateCell },
 ];
 
 const summaryChips = (actions: ImportActionEntry[]) => {
@@ -375,13 +399,14 @@ const ReportTable = ({
   actions: ImportActionEntry[];
   hidden: Set<string>;
 }) => {
+  const editing = !!useContext(RateContext);
   const data = useMemo(
-    () => buildReportRows(actions.filter((a) => !hidden.has(a.action))),
-    [actions, hidden],
+    () => buildReportRows(actions.filter((a) => !hidden.has(a.action)), editing),
+    [actions, hidden, editing],
   );
 
   const table = useMaterialReactTable({
-    columns: REPORT_COLUMNS,
+    columns: editing ? EDITABLE_COLUMNS : REPORT_COLUMNS,
     data,
     enableExpanding: true,
     getSubRows: (row) => row.subRows,
@@ -471,7 +496,7 @@ const OperationSection = ({
   </Accordion>
 );
 
-const ImportReport = ({ response }: { response: ImportResponse }) => {
+const ReportContent = ({ response }: { response: ImportResponse }) => {
   const [aggregateAll, setAggregateAll] = useState(false);
   // Já cadastrados are hidden by default; the other categories start visible.
   const [hidden, setHidden] = useState<Set<string>>(
@@ -531,4 +556,16 @@ const ImportReport = ({ response }: { response: ImportResponse }) => {
   );
 };
 
-export default ImportReport;
+export default function ImportReport({
+  response,
+  renderRate,
+}: {
+  response: ImportResponse;
+  renderRate?: RenderRate;
+}) {
+  return (
+    <RateContext.Provider value={renderRate}>
+      <ReportContent response={response} />
+    </RateContext.Provider>
+  );
+}

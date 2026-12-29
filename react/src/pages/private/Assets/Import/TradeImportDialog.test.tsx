@@ -87,9 +87,10 @@ it("previews one file and applies only the reviewed replacement", async () => {
     dataTransfer: { files: [replacement] },
   });
   fireEvent.click(button("Pré-visualizar"));
-  expect(
-    await screen.findByText(/US\$ 30.5886.*5.59.*CHTR/),
-  ).toBeInTheDocument();
+  const rate = await screen.findByRole("textbox", { name: /URA.*Compra/ });
+  expect(rate.closest("tr")).toHaveTextContent("Compra 20 @ US$ 30.5886");
+  expect(rate.closest("tr")).toHaveTextContent("CHTR");
+  expect(rate).toHaveValue("R$ 5,59");
   const apply = await screen.findByRole("button", { name: "Aplicar" });
   expect(invalidate).not.toHaveBeenCalled();
   expect(reports).not.toHaveBeenCalled();
@@ -183,15 +184,25 @@ it("edits only one execution even when two Inter transactions are identical", as
     name: /#4.*URA.*Compra.*23\/12\/2026/,
   });
   expect(screen.getAllByRole("textbox")).toHaveLength(2);
+  expect(field.closest("tr")).toHaveTextContent("#4 · Compra 20 @ US$ 30.5886");
+  expect(
+    screen.getByRole("textbox", { name: /#3.*URA/ }).closest("tr"),
+  ).toHaveTextContent("#3 · Compra");
+  field.focus();
   expect(field).toHaveValue("R$ 5,59");
   fireEvent.change(field, { target: { value: "5,40" } });
   expect(button("Aplicar")).toBeDisabled();
-  await screen.findByText(/US\$ 30.5886.*5.40.*Manual/);
+  expect(field).toHaveFocus();
+  await waitFor(() => expect(button("Aplicar")).toBeEnabled());
+  expect(field).toHaveFocus();
+  expect(field.closest("tr")).toHaveTextContent("Manual");
   expect(screen.getByRole("textbox", { name: /#3.*URA/ })).toHaveValue(
     "R$ 5,59",
   );
   expect(field).toHaveValue("R$ 5,40");
-  expect(screen.getByText(/US\$ 30.5886.*5.59.*CHTR/)).toBeInTheDocument();
+  expect(
+    screen.getByRole("textbox", { name: /#3.*URA/ }).closest("tr"),
+  ).toHaveTextContent("CHTR");
   fireEvent.click(button("Aplicar"));
   await waitFor(() => expect(submit).toHaveBeenCalledTimes(3));
   expect(submit.mock.calls.map(([fd]) => fd.get("dry_run"))).toEqual([
@@ -228,12 +239,14 @@ it("allows filling a missing quote and undoing the edit", async () => {
   fireEvent.change(input(), { target: { files: [pdf("trades.pdf")] } });
   fireEvent.click(button("Pré-visualizar"));
   const field = await screen.findByRole("textbox", { name: /URA.*Compra/ });
+  expect(field.closest("tr")).toHaveTextContent("PTAX indisponível");
+  expect(field.closest("tr")).toHaveTextContent("Compra 20 @ US$ 30.5886");
   expect(field).toHaveValue("");
   fireEvent.change(field, { target: { value: "1" } });
   expect(button("Aplicar")).toBeDisabled();
   fireEvent.change(field, { target: { value: "5,59" } });
-  await screen.findByText(/US\$ 30.5886.*5.59/);
-  expect(button("Aplicar")).toBeEnabled();
+  await waitFor(() => expect(button("Aplicar")).toBeEnabled());
+  expect(field.closest("tr")).toHaveTextContent("Transação criada");
   fireEvent.click(screen.getByRole("button", { name: /Restaurar.*URA/ }));
   expect(field).toHaveValue("");
   expect(screen.getByText(/PTAX indisponível/)).toBeInTheDocument();

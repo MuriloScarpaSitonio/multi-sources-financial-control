@@ -127,7 +127,7 @@ Keep the source links, article numbers and short Portuguese excerpts beside the 
 
 **Interface:** `importInter(formData: FormData): Promise<ImportResponse>` and `InterImportDrawer({ open, onClose }: { open: boolean; onClose: () => void })`. Use task 6's response.
 
-- [x] Add one rate input per transaction to the Inter preview. Refresh the preview after edits, allow restoring defaults and clear edits when returning to file selection.
+- [x] Place a rate input in each transaction row of the Inter preview table. Refresh the preview after edits, allow restoring defaults and clear edits when returning to file selection.
 - [ ] In Vitest and jsdom, test single-file selection and drop, rejection of multiple PDFs, network errors, pending buttons, **Voltar**, replacement, preview and apply. Assert `formData.get("dry_run")` equals `"true"` then `"false"`. Only apply refreshes assets, transactions, reports and indicators.
 - [ ] Run `yarn vitest run src/pages/private/Assets/Import/TradeImportDialog.test.tsx` and confirm the missing component.
 - [ ] Place **Importar Inter** beside **Importar B3**. Pass `accept=".pdf"` and `multiple={false}` to the shared drop area, defaulting to multiple for B3. Follow the two-step dialog and use the existing report. Add optional transaction detail fields from task 4. Show USD price, rate and source only when supplied. Keep B3 formatting and the **Ignorado** and **Erro** labels.

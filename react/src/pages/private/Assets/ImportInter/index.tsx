@@ -87,12 +87,6 @@ export default function InterImportDrawer({
       canApply={!edited || (!!review && review !== "error")}
       renderPreview={(initial, pending) => (
         <>
-          <RateEditor
-            response={review && review !== "error" ? review : initial}
-            disabled={pending}
-            edits={edits}
-            onChange={changeRates}
-          />
           {review === "error" ? (
             <Alert
               severity="error"
@@ -104,13 +98,20 @@ export default function InterImportDrawer({
             >
               Não foi possível atualizar a pré-visualização.
             </Alert>
-          ) : edited && !review ? (
-            valid && (
-              <LinearProgress aria-label="Atualizando pré-visualização" />
-            )
-          ) : (
-            <ImportReport response={review ?? initial} />
-          )}
+          ) : edited && valid && !review ? (
+            <LinearProgress aria-label="Atualizando pré-visualização" />
+          ) : null}
+          <ImportReport
+            response={review && review !== "error" ? review : initial}
+            renderRate={(entry) => (
+              <RateEditor
+                entry={entry}
+                disabled={pending}
+                edits={edits}
+                onChange={changeRates}
+              />
+            )}
+          />
         </>
       )}
       submit={submit}
