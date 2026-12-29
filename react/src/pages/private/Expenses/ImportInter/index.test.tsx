@@ -127,7 +127,13 @@ it("keeps the card, drops a checking CSV and PDF, and applies reviewed shares ac
   fireEvent.change(first.getByLabelText("Descrição"), {
     target: { value: "Reforma" },
   });
-  click("Aplicar nome a mais 1");
+  const copyName = first.getByRole("button", {
+    name: /Aplicar nome à outra despesa/,
+  });
+  expect(first.getByLabelText("Descrição").parentElement).toContainElement(
+    copyName,
+  );
+  fireEvent.click(copyName);
   fireEvent.mouseDown(screen.getByRole("combobox", { name: "Arquivo" }));
   fireEvent.click(await screen.findByRole("option", { name: "Fatura" }));
   expect(screen.queryByText("LOJA B")).toBeNull();
@@ -149,6 +155,34 @@ it("keeps the card, drops a checking CSV and PDF, and applies reviewed shares ac
       value: "25.55",
     }),
   ]);
+});
+
+it("copies the category inline only to included expenses at the same merchant", async () => {
+  await setup([
+    { ...purchase, category: "" },
+    { ...other, category: "" },
+    { ...other, key: "c", original: "LOJA C", category: "" },
+    { ...other, key: "d", original: "LOJA D", category: "", merchant: "outro" },
+    { ...other, key: "e", original: "LOJA E", category: "", included: false },
+  ]);
+  const category = (name: string) =>
+    within(screen.getByRole("article", { name })).getByLabelText("Categoria");
+  fireEvent.keyDown(category("LOJA A"), { key: "ArrowDown" });
+  fireEvent.click(await screen.findByRole("option", { name: "Casa" }));
+  const copy = button(
+    "Aplicar categoria às outras 2 despesas deste estabelecimento",
+  );
+  expect(category("LOJA A").parentElement).toContainElement(copy);
+  fireEvent.mouseOver(copy);
+  expect(await screen.findByRole("tooltip")).toHaveTextContent(
+    "Aplicar às outras 2 despesas deste estabelecimento",
+  );
+  fireEvent.click(copy);
+  expect(screen.queryByRole("listbox")).toBeNull();
+  expect(copy).not.toBeInTheDocument();
+  expect(category("LOJA B")).toHaveValue("Casa");
+  expect(category("LOJA C")).toHaveValue("Casa");
+  expect(category("LOJA D")).toHaveValue("");
 });
 
 it("shows missing categories in review, allows removal and restores a standalone installment", async () => {
