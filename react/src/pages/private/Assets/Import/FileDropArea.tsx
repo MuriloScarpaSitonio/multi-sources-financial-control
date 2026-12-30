@@ -8,14 +8,16 @@ import { Colors, getColor } from "../../../../design-system";
 
 const FileDropArea = ({
   onFiles,
-  accept = ".xlsx",
-  title = "Arraste os arquivos da B3 aqui ou clique para selecionar",
-  hint = "negociação, posição, movimentação e/ou proventos (.xlsx)",
+  multiple = true,
+  accept,
+  title,
+  hint,
 }: {
   onFiles: (files: FileList) => void;
-  accept?: string;
-  title?: string;
-  hint?: string;
+  multiple?: boolean;
+  accept: string;
+  title: string;
+  hint: string;
 }) => {
   const [dragActive, setDragActive] = useState(false);
 
@@ -50,7 +52,7 @@ const FileDropArea = ({
       <input
         type="file"
         accept={accept}
-        multiple
+        multiple={multiple}
         hidden
         onChange={(e) => {
           if (e.target.files?.length) onFiles(e.target.files);

@@ -1,4 +1,4 @@
-import type { B3Operation } from "./types";
+import type { ImportOperation } from "../Import/types";
 
 export type B3Files = {
   negociacao: File | null;
@@ -20,7 +20,7 @@ export const classifyB3File = (name: string): B3FileSlot | null => {
   return null;
 };
 
-export const isOperationEnabled = (op: B3Operation, files: B3Files): boolean => {
+export const isOperationEnabled = (op: ImportOperation, files: B3Files): boolean => {
   if (op === "negociacoes") return files.negociacao !== null;
   if (op === "proventos") return files.proventos !== null;
   // renda_fixa and tesouro both require posicao AND movimentacao
@@ -28,13 +28,13 @@ export const isOperationEnabled = (op: B3Operation, files: B3Files): boolean => 
 };
 
 // Ops that can create a missing asset (all need the Posição file as the source).
-const CREATE_MISSING_OPS: B3Operation[] = ["negociacoes", "renda_fixa", "tesouro"];
+const CREATE_MISSING_OPS: ImportOperation[] = ["negociacoes", "renda_fixa", "tesouro"];
 
 // "Criar ativos ausentes" gates asset creation for negociações, renda fixa and
 // tesouro; creating an asset needs the Posição file as its source.
 export const isCreateMissingEnabled = (
   files: B3Files,
-  operations: B3Operation[],
+  operations: ImportOperation[],
 ): boolean =>
   operations.some((op) => CREATE_MISSING_OPS.includes(op)) &&
   files.posicao !== null;
@@ -55,25 +55,12 @@ export const parseWorkbookDtFromFilename = (name: string): Date | null => {
   );
 };
 
-// Percent change previous -> new; null when there's no usable baseline.
-export const priceDiffPct = (
-  previous: string | null | undefined,
-  next: string | null | undefined,
-): number | null => {
-  const prev = Number(previous);
-  const cur = Number(next);
-  if (!previous || !Number.isFinite(prev) || prev === 0 || !Number.isFinite(cur)) {
-    return null;
-  }
-  return ((cur - prev) / prev) * 100;
-};
-
 const fileKey = (file: File | null): string =>
   file ? `${file.name}:${file.size}:${file.lastModified}` : "-";
 
 export const computeSignature = (
   files: B3Files,
-  operations: B3Operation[],
+  operations: ImportOperation[],
   workbookDt: Date | null,
   createMissingAssets: boolean,
 ): string =>

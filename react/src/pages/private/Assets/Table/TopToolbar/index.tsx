@@ -9,13 +9,10 @@ import Button from "@mui/material/Button";
 import Grid from "@mui/material/Grid";
 import IconButton from "@mui/material/IconButton";
 import Menu from "@mui/material/Menu";
-import OutlinedInput from "@mui/material/OutlinedInput";
 import Stack from "@mui/material/Stack";
 import AddIcon from "@mui/icons-material/Add";
 import FilterListIcon from "@mui/icons-material/FilterList";
 import MoreVertIcon from "@mui/icons-material/MoreVert";
-import SearchIcon from "@mui/icons-material/Search";
-import UploadFileIcon from "@mui/icons-material/UploadFile";
 
 import {
   type MRT_PaginationState as PaginationState,
@@ -40,7 +37,7 @@ import { assetsFilterConfig } from "../../filterConfig";
 import NewTransactionDrawer from "../../../Transactions/components/NewTransactionDrawer";
 import CreateOrEditIncomeDrawer from "../../../Incomes/components/CreateOrEditIncomeDrawer";
 import { SearchBar } from "../../../components";
-import B3ImportDrawer from "../../ImportB3";
+import ImportButton from "../../Import/ImportButton";
 
 const TopToolBarExtraActionsMenu = ({ table }: { table: DataTable<Row> }) => {
   const [anchorEl, setAnchorEl] = useState<null | HTMLElement>(null);
@@ -97,7 +94,6 @@ const TopToolBar = ({
   const [anchorEl, setAnchorEl] = useState<null | HTMLElement>(null);
   const [openTransactionDrawer, setOpenTransactionDrawer] = useState(false);
   const [openIncomeDrawer, setOpenIncomeDrawer] = useState(false);
-  const [openB3ImportDrawer, setOpenB3ImportDrawer] = useState(false);
 
   return (
     <>
@@ -109,7 +105,7 @@ const TopToolBar = ({
           backgroundColor: getColor(Colors.neutral900),
         }}
       >
-        <Grid item xs={6}>
+        <Grid item xs={12} lg={4}>
           <SearchBar
             search={search}
             placeholder="Pesquisar por código"
@@ -117,8 +113,8 @@ const TopToolBar = ({
             setPagination={setPagination}
           />
         </Grid>
-        <Grid container item xs={6} justifyContent="flex-end">
-          <Stack direction="row" spacing={1}>
+        <Grid container item xs={12} lg={8} justifyContent="flex-end">
+          <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
             <Button
               startIcon={<AddIcon />}
               size="large"
@@ -135,14 +131,7 @@ const TopToolBar = ({
             >
               Transação
             </Button>
-            <Button
-              variant="neutral"
-              startIcon={<UploadFileIcon />}
-              size="large"
-              onClick={() => setOpenB3ImportDrawer(true)}
-            >
-              Importar B3
-            </Button>
+            <ImportButton />
             <Button
               variant="neutral"
               startIcon={<FilterListIcon />}
@@ -176,10 +165,6 @@ const TopToolBar = ({
         open={openIncomeDrawer}
         onClose={() => setOpenIncomeDrawer(false)}
         variant="asset"
-      />
-      <B3ImportDrawer
-        open={openB3ImportDrawer}
-        onClose={() => setOpenB3ImportDrawer(false)}
       />
     </>
   );

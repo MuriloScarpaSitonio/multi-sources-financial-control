@@ -36,6 +36,8 @@ from . import choices, filters, serializers
 from .adapters.key_value_store import get_dollar_conversion_rate
 from .domain import events
 from .integrations.b3.import_service import B3ImportOperationError, run_b3_import
+from .integrations.inter.import_service import run_inter_import
+from .integrations.inter.parser import InterParserError
 from .models import (
     Asset,
     AssetClosedOperation,
@@ -174,8 +176,25 @@ class AssetViewSet(
         except B3ImportOperationError as exc:
             return Response(exc.as_dict(), status=HTTP_400_BAD_REQUEST)
         return Response(
-            serializers.B3ImportResultSerializer(result).data, status=HTTP_200_OK
+            serializers.AssetImportResultSerializer(result).data, status=HTTP_200_OK
         )
+
+    @extend_schema(
+        request=serializers.InterImportSerializer, responses=serializers.AssetImportResultSerializer
+    )
+    @action(methods=("POST",), detail=False, parser_classes=(MultiPartParser, FormParser))
+    def inter_import(self, request: Request) -> Response:
+        serializer = serializers.InterImportSerializer(
+            data=request.data, context=self.get_serializer_context()
+        )
+        serializer.is_valid(raise_exception=True)
+        try:
+            result = run_inter_import(user_id=request.user.id, **serializer.validated_data)
+        except InterParserError as exc:
+            return Response(
+                {"operation": "Inter", "detail": str(exc)}, status=HTTP_400_BAD_REQUEST
+            )
+        return Response(serializers.AssetImportResultSerializer(result).data)
 
     @action(methods=("GET",), detail=False)
     def growth(self, request: Request) -> Response:

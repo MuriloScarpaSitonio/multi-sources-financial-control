@@ -1,10 +1,12 @@
-from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
+from pydantic import ValidationError
+
+from ..trades.schemas import Trade
 from ._workbook import WorkbookSource, open_workbook
 from .parser import PROJECT_ROOT, B3ParserError
-from .schemas import B3FixedIncomeAction, B3StockNegotiation, B3StockPosition
+from .schemas import COMPRA_VENDA_LABELS, B3StockPosition, B3Trade
 
 ACOES_SHEET = "Acoes"
 FII_SHEET = "Fundo de Investimento"
@@ -21,27 +23,7 @@ POSICAO_REQUIRED_HEADERS = (
     "Valor Atualizado",
 )
 
-COMPRA_VENDA_LABELS = {
-    "Compra": B3FixedIncomeAction.BUY,
-    "Venda": B3FixedIncomeAction.SELL,
-}
-
-
-def _normalize_negotiation_code(code: str) -> str:
-    # Fractional-market trades carry a trailing "F" (e.g. "UNIP6F"); the asset is
-    # the same as the round-lot ticker ("UNIP6"), so drop it. Only strip when the
-    # char before is a digit, since real tickers always end in a number.
-    if len(code) > 1 and code[-1] == "F" and code[-2].isdigit():
-        return code[:-1]
-    return code
-
-NEGOCIACAO_REQUIRED_HEADERS = (
-    "Data do Negócio",
-    "Tipo de Movimentação",
-    "Código de Negociação",
-    "Quantidade",
-    "Preço",
-)
+NEGOCIACAO_REQUIRED_HEADERS = tuple(field.alias for field in B3Trade.model_fields.values())
 
 
 def resolve_negociacao_path(source: WorkbookSource | None) -> WorkbookSource:
@@ -75,21 +57,6 @@ def _to_required_str(value, *, column: str, row_index: int) -> str:
     if _is_blank(value):
         raise B3ParserError(f"row {row_index}: required column {column!r} is blank")
     return str(value).strip()
-
-
-def _to_required_date(value, *, column: str, row_index: int) -> date:
-    if _is_blank(value):
-        raise B3ParserError(f"row {row_index}: required column {column!r} is blank")
-    if isinstance(value, datetime):
-        return value.date()
-    if isinstance(value, date):
-        return value
-    try:
-        return datetime.strptime(str(value).strip(), "%d/%m/%Y").date()
-    except ValueError as exc:
-        raise B3ParserError(
-            f"row {row_index}: could not parse date in {column!r}: {value!r}"
-        ) from exc
 
 
 def _to_required_decimal(value, *, column: str, row_index: int) -> Decimal:
@@ -194,7 +161,7 @@ def parse_international_etf_positions(
     )
 
 
-def parse_negotiations(path: WorkbookSource) -> list[B3StockNegotiation]:
+def parse_negotiations(path: WorkbookSource) -> list[Trade]:
     workbook = open_workbook(path)
     try:
         if NEGOCIACAO_SHEET not in workbook.sheetnames:
@@ -209,41 +176,22 @@ def parse_negotiations(path: WorkbookSource) -> list[B3StockNegotiation]:
             raise B3ParserError(f"empty sheet {NEGOCIACAO_SHEET!r}") from exc
 
         h = _build_header_index(header_row, required=NEGOCIACAO_REQUIRED_HEADERS)
-        negotiations: list[B3StockNegotiation] = []
+        negotiations: list[Trade] = []
 
         for row_index, row in enumerate(rows, start=2):
-            code_raw = (
-                row[h["Código de Negociação"]] if h["Código de Negociação"] < len(row) else None
-            )
-            if _is_blank(code_raw):
+            cells = {
+                name: row[h[name]] for name in NEGOCIACAO_REQUIRED_HEADERS if h[name] < len(row)
+            }
+            if _is_blank(cells.get("Código de Negociação")):
                 continue
-
-            label = str(row[h["Tipo de Movimentação"]] or "").strip()
-            action = COMPRA_VENDA_LABELS.get(label)
-            if action is None:
+            label = str(cells.get("Tipo de Movimentação") or "").strip()
+            if label not in COMPRA_VENDA_LABELS:
                 continue
-
-            negotiations.append(
-                B3StockNegotiation(
-                    code=_normalize_negotiation_code(
-                        _to_required_str(
-                            code_raw, column="Código de Negociação", row_index=row_index
-                        )
-                    ),
-                    action=action,
-                    operation_date=_to_required_date(
-                        row[h["Data do Negócio"]],
-                        column="Data do Negócio",
-                        row_index=row_index,
-                    ),
-                    quantity=_to_required_decimal(
-                        row[h["Quantidade"]], column="Quantidade", row_index=row_index
-                    ),
-                    price=_to_required_decimal(
-                        row[h["Preço"]], column="Preço", row_index=row_index
-                    ),
-                )
-            )
+            try:
+                negotiations.append(B3Trade.model_validate(cells))
+            except ValidationError as exc:
+                column = exc.errors(include_input=False)[0]["loc"][0]
+                raise B3ParserError(f"row {row_index}: invalid value in {column!r}") from None
 
         return negotiations
     finally:

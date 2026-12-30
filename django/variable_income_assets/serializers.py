@@ -14,6 +14,7 @@ from .domain import commands
 from .domain.exceptions import ValidationError as DomainValidationError
 from .domain.models import Asset as AssetDomainModel
 from .domain.models import TransactionDTO
+from .integrations.trades.schemas import TradeRate
 from .models import (
     Asset,
     AssetMetaData,
@@ -165,6 +166,14 @@ class TransactionListSerializer(TransactionSerializer):
             message=commands.DeleteTransaction(transaction=self.instance, asset=asset_domain),
             uow=DjangoUnitOfWork(asset_pk=self.instance.asset_id),
         )
+
+
+class ImportedTransactionSerializer(TransactionListSerializer):
+    def validate(self, attrs):
+        quote = self.context.get("quote")
+        if quote is not None and quote.value is None:
+            raise serializers.ValidationError(quote.source)
+        return super().validate(attrs)
 
 
 class PassiveIncomeSerializer(serializers.ModelSerializer):
@@ -713,6 +722,46 @@ B3_IMPORT_OPERATIONS = ("negociacoes", "renda_fixa", "tesouro", "proventos")
 B3_MAX_UPLOAD_BYTES = 10 * 1024 * 1024  # 10 MB
 
 
+class InterRateOverrideSerializer(serializers.Serializer):
+    fill_id = serializers.IntegerField(min_value=1)
+    rate = serializers.DecimalField(max_digits=8, decimal_places=2, min_value=Decimal("1.01"))
+
+
+class InterImportSerializer(serializers.Serializer):
+    file = serializers.FileField()
+    dry_run = serializers.BooleanField()
+    rate_overrides = serializers.JSONField(required=False)
+
+    def validate_rate_overrides(self, value) -> dict[int, TradeRate]:
+        rows = InterRateOverrideSerializer(data=value, many=True)
+        rows.is_valid(raise_exception=True)
+        rates: dict[int, TradeRate] = {}
+        for row in rows.validated_data:
+            key = row["fill_id"]
+            if key in rates:
+                raise serializers.ValidationError(
+                    "Informe uma única cotação por negociação."
+                )
+            rates[key] = TradeRate(row["rate"], "Manual")
+        return rates
+
+    def to_internal_value(self, data):
+        files = self.context["request"].FILES
+        if set(files) != {"file"} or len(files.getlist("file")) != 1:
+            raise serializers.ValidationError(
+                {"operation": "Inter", "detail": "Envie um único PDF do Inter."}
+            )
+        # DRF otherwise treats a missing multipart checkbox as False (apply)
+        # and silently takes the last of several conflicting values.
+        if len(data.getlist("dry_run")) != 1:
+            raise serializers.ValidationError({"dry_run": "Informe se é uma pré-visualização."})
+        if len(data.getlist("rate_overrides")) > 1:
+            raise serializers.ValidationError(
+                {"rate_overrides": "Envie uma única lista de cotações."}
+            )
+        return super().to_internal_value(data)
+
+
 class B3ImportSerializer(serializers.Serializer):
     operations = serializers.ListField(
         child=serializers.ChoiceField(choices=B3_IMPORT_OPERATIONS), allow_empty=False
@@ -781,7 +830,7 @@ class B3ImportSerializer(serializers.Serializer):
         return attrs
 
 
-class B3ImportResultSerializer(serializers.Serializer):
+class AssetImportResultSerializer(serializers.Serializer):
     dry_run = serializers.BooleanField()
     # reports maps each requested operation -> that handler's report dict
     # (heterogeneous, already JSON-serializable); passed through as-is.

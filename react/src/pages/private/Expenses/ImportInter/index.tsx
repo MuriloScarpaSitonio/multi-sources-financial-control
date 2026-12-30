@@ -20,7 +20,7 @@ import Typography from "@mui/material/Typography";
 import { isAxiosError } from "axios";
 
 import { Colors, getColor } from "../../../../design-system";
-import FileDropArea from "../../Assets/ImportB3/FileDropArea";
+import FileDropArea from "../../Assets/Import/FileDropArea";
 import { useDefaultBankAccount, useInvalidateExpenseQueries } from "../hooks";
 import {
   editRows,

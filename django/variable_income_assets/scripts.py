@@ -15,7 +15,6 @@ from django.db import transaction as djtransaction
 from django.db.models import F
 from django.utils import timezone
 
-from .adapters.key_value_store import get_dollar_conversion_rate
 from .choices import (
     AssetObjectives,
     AssetTypes,
@@ -31,6 +30,7 @@ from .fire_returns import (
     render_fire_returns_ts,
     validate_fire_return_series,
 )
+from .irpf_usd import MonthlySale, UsdReport, build_usd_report
 from .models import Asset, AssetClosedOperation, AssetMetaData, PassiveIncome, Transaction
 from .serializers import AssetSerializer, TransactionListSerializer
 from .service_layer.tasks import upsert_asset_read_model
@@ -119,9 +119,12 @@ def _get_irpf_acquisition_costs(asset_ids: list[int], year: int) -> dict[int, di
     return positions
 
 
-def _print_assets_portfolio(qs: AssetQuerySet[Asset], year: int) -> None:
+def _print_assets_portfolio(
+    qs: AssetQuerySet[Asset], year: int, usd: UsdReport | None = None
+) -> None:
     assets = list(
-        qs.annotate_irpf_infos(year=year)
+        qs.exclude(currency=Currencies.dollar)
+        .annotate_irpf_infos(year=year)
         .filter(transactions_balance__gt=0)
         .values(
             "id",
@@ -136,6 +139,25 @@ def _print_assets_portfolio(qs: AssetQuerySet[Asset], year: int) -> None:
         )
     )
     acquisition_costs = _get_irpf_acquisition_costs([asset["id"] for asset in assets], year)
+    if usd is None:
+        user_id = qs.filter(currency=Currencies.dollar).values_list("user_id", flat=True).first()
+        usd = build_usd_report(user_pk=user_id, year=year) if user_id else UsdReport()
+    selected = set(qs.filter(pk__in=usd.positions).values_list("pk", flat=True))
+    for pk, pos in usd.positions.items():
+        if pk not in selected or not pos.quantity or pos.incomplete:
+            continue
+        assets.append(
+            dict(
+                id=pk,
+                code=pos.asset.code,
+                currency=pos.asset.currency,
+                description=pos.asset.description,
+                transactions_balance=pos.quantity,
+                **pos.cost(legacy=True),
+            )
+        )
+        acquisition_costs[pk] = pos.cost(legacy=False)
+    assets.sort(key=lambda item: item["code"])
     results = []
     for i, asset in enumerate(assets, start=1):
         # Examplo de descrição na receita pra dolar:
@@ -303,87 +325,53 @@ def _print_stocks_elegible_for_taxation(user_pk: int, year: int, debug: bool):
         print(*results, sep="\n")
 
 
-def _print_stocks_usa_elegible_for_taxation(
-    user_pk: int, year: int, debug: bool, normalize: bool, dollar_conversion_rate: Decimal
-):
-    qs = Transaction.objects.filter(
-        asset__user_id=user_pk, asset__type=AssetTypes.stock_usa, operation_date__year=year
-    )
-    results = []
-    for infos in (
-        qs.historic()
-        .values("month", "total_sold")
-        .filter(total_sold__lt=-settings.STOCKS_USA_MONTHLY_SELL_EXEMPTION_THRESHOLD)
-    ):
-        month = infos["month"].month
-        results.append(f"\t\t{month:02d}/{year}: R$ {infos['total_sold']:n}")
-        roi = Decimal()
-        for t in set(
-            qs.annotate(asset_code=F("asset__code"))
-            .filter(operation_date__month=month, action=TransactionActions.sell)
-            .order_by("asset_code")
-            .values_list("asset_code", "asset_id", named=True)
-        ):
-            _roi = _get_closed_roi(asset_id=t.asset_id, month=month, year=year)
-            currency_symbol = "R$" if normalize else "$"
-            if debug > 1:
-                results.append(f"\t\t\t{t.asset_code} -> roi = {currency_symbol} {_roi:n}")
-            roi += _roi
+def _report_sales(user_pk: int, year: int, usd: UsdReport) -> dict:
+    """Group by existing report sections. Crypto can contain both BRL and USD."""
+    monthly = {}
+    for (_, month), sale in usd.sales.items():
+        monthly.setdefault((sale.asset.type, month), []).append(sale)
+    brl = Transaction.objects.filter(
+        asset__user_id=user_pk,
+        asset__currency=Currencies.real,
+        asset__type=AssetTypes.crypto,
+        operation_date__year=year,
+        action=TransactionActions.sell,
+    ).select_related("asset")
+    by_asset = {}
+    for tx in brl:
+        month = tx.operation_date.month
+        sale = by_asset.setdefault((tx.asset_id, month), MonthlySale(tx.asset))
+        sale.proceeds += tx.price * tx.quantity
+    for (pk, month), sale in by_asset.items():
+        sale.gain = _get_closed_roi(month, year, pk)
+        monthly.setdefault((AssetTypes.crypto, month), []).append(sale)
+    return monthly
 
+
+def _sale_months(monthly, asset_type, taxable):
+    for (kind, month), sales in sorted(monthly.items()):
+        if kind != asset_type or any(s.incomplete for s in sales):
+            continue
+        total = sum(s.proceeds for s in sales)
+        if total and (total > asset_type.monthly_sell_threshold) == taxable:
+            yield month, -total, sales
+
+
+def _print_taxable_sales(monthly, year, asset_type, label, debug):
+    results = []
+    for month, total, sales in _sale_months(monthly, asset_type, True):
+        results.append(f"\t\t{month:02d}/{year}: R$ {total:n}")
+        roi = sum(s.gain for s in sales)
         if debug > 1:
-            results.append("")
+            results.extend(f"\t\t\t{s.asset.code} -> roi = R$ {s.gain:n}" for s in sales)
         results.append(
             f"\t\t\tDeclare que teve {'lucro' if roi > 0 else 'prejuízo'} de R$ {roi:n} "
             f"em operações no mês {month:02d}/{year}\n"
         )
-
     if results:
         print(
-            "\n\tAÇÕES EUA: SOMATÓRIO MENSAL DE VENDAS SUPERIOR A "
-            f"{settings.STOCKS_USA_MONTHLY_SELL_EXEMPTION_THRESHOLD} "
-            "(seção 'Renda Variável', opção 'Operações Comuns / Day Trade')"
-        )
-        print(*results, sep="\n")
-
-
-def _print_cryptos_elegible_for_taxation(
-    user_pk: int, year: int, debug: bool, normalize: bool, dollar_conversion_rate: Decimal
-):
-    results = []
-    qs = Transaction.objects.filter(
-        asset__user_id=user_pk, asset__type=AssetTypes.crypto, operation_date__year=year
-    )
-    for infos in (
-        qs.historic()
-        .values("month", "total_sold")
-        .filter(total_sold__lt=-settings.CRYPTOS_MONTHLY_SELL_EXEMPTION_THRESHOLD)
-    ):
-        month = infos["month"].month
-        results.append(f"\t\t{month:02d}/{year}: R$ {infos['total_sold']:n}")
-        roi = Decimal()
-        for t in set(
-            qs.annotate(asset_code=F("asset__code"))
-            .filter(operation_date__month=month, action=TransactionActions.sell)
-            .order_by("asset_code")
-            .values_list("asset_code", "asset_id", named=True)
-        ):
-            _roi = _get_closed_roi(asset_id=t.asset_id, month=month, year=year)
-            currency_symbol = "R$" if normalize else "$"
-            if debug > 1:
-                results.append(f"\t\t\t{t.asset_code} -> roi = {currency_symbol} {_roi:n}")
-            roi += _roi
-
-        if debug > 1:
-            results.append("")
-        results.append(
-            f"\t\t\tDeclare que teve {'lucro' if roi > 0 else 'prejuízo'} de R$ {roi} em operações "
-            f"no mês {month:02d}/{year}\n"
-        )
-
-    if results:
-        print(
-            "\n\tCRIPTOS: SOMATÓRIO MENSAL DE VENDAS SUPERIOR A "
-            f"{settings.CRYPTOS_MONTHLY_SELL_EXEMPTION_THRESHOLD} "
+            f"\n\t{label}: SOMATÓRIO MENSAL DE VENDAS SUPERIOR A "
+            f"{asset_type.monthly_sell_threshold} "
             "(seção 'Renda Variável', opção 'Operações Comuns / Day Trade')"
         )
         print(*results, sep="\n")
@@ -487,127 +475,59 @@ def _print_stocks_not_elegible_for_taxation(user_pk: int, year: int, debug: bool
         print(*results, sep="\n")
 
 
-def _print_stocks_usa_not_elegible_for_taxation(
-    user_pk: int, year: int, debug: bool, normalize: bool, dollar_conversion_rate: Decimal
-):
-    qs = Transaction.objects.filter(
-        asset__user_id=user_pk, asset__type=AssetTypes.stock_usa, operation_date__year=year
-    )
-    loss_section = "seção 'Renda Variável', opção 'Operações Comuns / Day Trade'"
-    profit_section = (
-        "seção 'Rendimentos sujeitos à tributação', opção "
-        "'05 - Ganho de capital na alienação de bem, direito ou conjunto de "
-        "bens ou direitos da mesma natureza, alienados em um mesmo mês, de "
-        "valor total de alienação até R$ 20.000,00, para ações alienadas no "
-        "mercado de balcão, e R$ 35.000,00, nos demais casos'"
-    )
-    profits = Decimal()
-    results = []
-    for infos in (
-        qs.historic()
-        .values("month", "total_sold")
-        .filter(total_sold__gte=-settings.STOCKS_USA_MONTHLY_SELL_EXEMPTION_THRESHOLD)
-        .exclude(total_sold=0)
-    ):
-        month = infos["month"].month
-        results.append(f"\t\t{month:02d}/{year}: R$ {infos['total_sold']}")
-        asset_losses = Decimal()
-        for t in set(
-            qs.annotate(asset_code=F("asset__code"))
-            .filter(operation_date__month=month, action=TransactionActions.sell)
-            .order_by("asset_code")
-            .values_list("asset_code", "asset_id", named=True)
-        ):
-            currency_symbol = "R$" if normalize else "$"
-            roi = _get_closed_roi(asset_id=t.asset_id, month=month, year=year)
-            if roi > 0:
-                profits += roi
-                if debug > 1:
-                    results.append(f"\t\t\t{t.asset_code} -> roi = {currency_symbol} {roi:n}")
-            elif roi < 0:
-                asset_losses += roi
-                if debug > 1:
-                    results.append(f"\t\t\t{t.asset_code} -> roi = {currency_symbol} {roi:n}")
-
-        if debug > 1:
-            results.append("")
-        if asset_losses:
-            results.append(
-                f"\t\t\tDeclare que teve prejuízo de R$ {asset_losses} em operações no "
-                f"mês {month:02d}/{year} ({loss_section})\n"
-            )
-
-    if profits:
-        results.append(f"\t\tDeclare que teve lucro total de R$ {profits} na {profit_section}\n")
-
-    if results:
-        print(
-            "\n\tAÇÕES EUA: SOMATÓRIO MENSAL DE VENDAS INFERIOR A "
-            f"{settings.STOCKS_USA_MONTHLY_SELL_EXEMPTION_THRESHOLD}"
+def _print_exempt_sales(monthly, year, asset_type, label, debug):
+    if asset_type == AssetTypes.crypto:
+        loss_section = (
+            "seção 'Ganhos de Capital', importando na opção "
+            "'Ganhos de Capital da Receita Federal (GCAP)'"
         )
-        print(*results, sep="\n")
-
-
-def _print_cryptos_not_elegible_for_taxation(
-    user_pk: int, year: int, debug: bool, normalize: bool, dollar_conversion_rate: Decimal
-):
-    qs = Transaction.objects.filter(
-        asset__user_id=user_pk, asset__type=AssetTypes.crypto, operation_date__year=year
-    )
-    loss_section = (
-        "seção 'Ganhos de Capital', importando na opção "
-        "'Ganhos de Capital da Receita Federal (GCAP)'"
-    )
-    profit_section = (
-        "seção 'Rendimentos sujeitos à tributação', opção "
-        "'05 - Ganho de capital na alienação de bem, direito ou conjunto de "
-        "bens ou direitos da mesma natureza, alienados em um mesmo mês, de "
-        "valor total de alienação até R$ 20.000,00, para ações alienadas no "
-        "mercado de balcão, e R$ 35.000,00, nos demais casos'"
-    )
+        profit_section = (
+            "seção 'Rendimentos sujeitos à tributação', opção "
+            "'05 - Ganho de capital na alienação de bem, direito ou conjunto de "
+            "bens ou direitos da mesma natureza, alienados em um mesmo mês, de "
+            "valor total de alienação até R$ 20.000,00, para ações alienadas no "
+            "mercado de balcão, e R$ 35.000,00, nos demais casos'"
+        )
+    else:
+        loss_section = "seção 'Renda Variável', opção 'Operações Comuns / Day Trade'"
+        profit_section = (
+            "seção 'Rendimentos sujeitos à tributação', opção "
+            "'05 - Ganho de capital na alienação de bem, direito ou conjunto de "
+            "bens ou direitos da mesma natureza, alienados em um mesmo mês, de "
+            "valor total de alienação até R$ 20.000,00, para ações alienadas no "
+            "mercado de balcão, e R$ 35.000,00, nos demais casos'"
+        )
     profits = Decimal()
     results = []
-    for infos in (
-        qs.historic()
-        .values("month", "total_sold")
-        .filter(total_sold__gte=-settings.CRYPTOS_MONTHLY_SELL_EXEMPTION_THRESHOLD)
-        .exclude(total_sold=0)
-    ):
-        month = infos["month"].month
-        results.append(f"\t\t{month:02d}/{year}: R$ {infos['total_sold']}")
-        asset_losses = Decimal()
-        for t in set(
-            qs.annotate(asset_code=F("asset__code"))
-            .filter(operation_date__month=month, action=TransactionActions.sell)
-            .order_by("asset_code")
-            .values_list("asset_code", "asset_id", named=True)
-        ):
-            currency_symbol = "R$" if normalize else "$"
-            roi = _get_closed_roi(asset_id=t.asset_id, month=month, year=year)
-            if roi > 0:
-                profits += roi
-                if debug > 1:
-                    results.append(f"\t\t\t{t.asset_code} -> roi = {currency_symbol} {roi:n}")
-            elif roi < 0:
-                asset_losses += roi
-                if debug > 1:
-                    results.append(f"\t\t\t{t.asset_code} -> roi = {currency_symbol} {roi:n}")
-
-        if debug > 1:
-            results.append("")
-        if asset_losses:
+    for month, total, sales in _sale_months(monthly, asset_type, False):
+        results.append(f"\t\t{month:02d}/{year}: R$ {total:n}")
+        losses = Decimal()
+        for sale in sales:
+            if sale.gain > 0:
+                profits += sale.gain
+            else:
+                losses += sale.gain
+            if debug > 1:
+                results.append(f"\t\t\t{sale.asset.code} -> roi = R$ {sale.gain:n}")
+        if losses:
             results.append(
-                f"\t\t\tDeclare que teve prejuízo de R$ {asset_losses:n} em operações no "
-                f"mês {month:02d}/{year} ({loss_section})\n"
+                f"\t\t\tDeclare que teve prejuízo de R$ {losses:n} em operações "
+                f"no mês {month:02d}/{year} ({loss_section})\n"
             )
-
-    if profits:
+    incomplete = any(
+        sale.incomplete
+        for (kind, _), sales in monthly.items()
+        if kind == asset_type
+        for sale in sales
+    )
+    if profits and incomplete:
+        results.append(f"\t\tLucro parcial de R$ {profits:n} — total anual incompleto.\n")
+    elif profits:
         results.append(f"\t\tDeclare que teve lucro total de R$ {profits:n} na {profit_section}\n")
-
     if results:
         print(
-            "\n\tCRIPTOS: SOMATÓRIO MENSAL DE VENDAS INFERIOR A "
-            f"{settings.CRYPTOS_MONTHLY_SELL_EXEMPTION_THRESHOLD}"
+            f"\n\t{label}: SOMATÓRIO MENSAL DE VENDAS INFERIOR A "
+            f"{asset_type.monthly_sell_threshold}"
         )
         print(*results, sep="\n")
 
@@ -622,58 +542,39 @@ def print_irpf_infos(
     with contextlib.suppress(locale.Error):
         locale.setlocale(locale.LC_ALL, "pt_br")
 
-    dollar_conversion_rate = (
-        dollar_conversion_rate
-        if dollar_conversion_rate is not None
-        else get_dollar_conversion_rate()  # na verdade, buscar a cotação em 31/12 de `year`
-    )
     qs = Asset.objects.filter(user_id=user_pk).order_by("code")
 
     year = year if year is not None else timezone.localtime().year - 1
-    _print_assets_portfolio(qs=qs, year=year)
+    usd = build_usd_report(user_pk=user_pk, year=year)
+    monthly = _report_sales(user_pk, year, usd)
+    if usd.warnings:
+        print("Relatório incompleto — verifique os ativos abaixo:")
+        print(*sorted(usd.warnings), sep="\n")
+    for (kind, month), sales in sorted(monthly.items()):
+        if any(sale.incomplete for sale in sales):
+            print(f"{kind} {month:02d}/{year}: total incompleto, sem classificação")
+            for sale in sales:
+                if not sale.incomplete:
+                    print(
+                        f"{sale.asset.code}: vendas R$ {sale.proceeds:n}, "
+                        f"resultado R$ {sale.gain:n}"
+                    )
+    _print_assets_portfolio(qs=qs, year=year, usd=usd)
     _print_credited_incomes(qs=qs, year=year, debug=debug)
 
     print("\n\n------------ RENDIMENTOS SUJEITOS A TRIBUTAÇÃO ------------\n")
     _print_credited_jcps(qs=qs, year=year)
     _print_stocks_elegible_for_taxation(user_pk=user_pk, year=year, debug=debug)
 
-    # Avaliar se `normalize` faz sentido quando precisar preencher
-    # as informações de fato
-    _print_stocks_usa_elegible_for_taxation(
-        user_pk=user_pk,
-        year=year,
-        debug=debug,
-        normalize=normalize,
-        dollar_conversion_rate=dollar_conversion_rate,
-    )
-    _print_cryptos_elegible_for_taxation(
-        user_pk=user_pk,
-        year=year,
-        debug=debug,
-        normalize=normalize,
-        dollar_conversion_rate=dollar_conversion_rate,
-    )
+    _print_taxable_sales(monthly, year, AssetTypes.stock_usa, "AÇÕES EUA", debug)
+    _print_taxable_sales(monthly, year, AssetTypes.crypto, "CRIPTOS", debug)
     _print_fiis_elegible_for_taxation(user_pk=user_pk, year=year, debug=debug)
 
     print("\n\n------------ RENDIMENTOS ISENTOS DE TRIBUTAÇÂO ------------\n")
     _print_stocks_not_elegible_for_taxation(user_pk=user_pk, year=year, debug=debug)
 
-    # Avaliar se `normalize` faz sentido quando precisar preencher
-    # as informações de fato
-    _print_stocks_usa_not_elegible_for_taxation(
-        user_pk=user_pk,
-        year=year,
-        debug=debug,
-        normalize=normalize,
-        dollar_conversion_rate=dollar_conversion_rate,
-    )
-    _print_cryptos_not_elegible_for_taxation(
-        user_pk=user_pk,
-        year=year,
-        debug=debug,
-        normalize=normalize,
-        dollar_conversion_rate=dollar_conversion_rate,
-    )
+    _print_exempt_sales(monthly, year, AssetTypes.stock_usa, "AÇÕES EUA", debug)
+    _print_exempt_sales(monthly, year, AssetTypes.crypto, "CRIPTOS", debug)
 
 
 def update_assets_metadata_current_price() -> None:

@@ -116,6 +116,8 @@ pyjwt==2.9.0
     # via
     #   djangorestframework-simplejwt
     #   redis
+pypdf==7.4.2
+    # via multi-sources-financial-control
 python-dateutil==2.9.0.post0
     # via multi-sources-financial-control
 python-decouple==3.8
