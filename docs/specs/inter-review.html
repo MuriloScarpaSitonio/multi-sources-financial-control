@@ -311,11 +311,33 @@
       justify-content: space-between;
       overflow-wrap: anywhere;
     }
-    .inline {
-      padding: 2px 0;
-      min-height: 25px;
-      font-size: 12px;
-      text-align: left;
+    .copy-field {
+      position: relative;
+    }
+    .copy-field:has(button) input {
+      padding-right: 30px;
+    }
+    .copy-field:has(button) select {
+      padding-right: 46px;
+    }
+    .copy-field button {
+      position: absolute;
+      right: 0;
+      top: 50%;
+      transform: translateY(-50%);
+      display: grid;
+      place-items: center;
+      width: 26px;
+      height: 26px;
+      padding: 0;
+      color: var(--dim);
+      border-radius: 50%;
+    }
+    .copy-field button:hover {
+      color: var(--mint);
+    }
+    [data-copy="category"] button {
+      right: 18px;
     }
     .action {
       justify-self: end;
@@ -700,13 +722,14 @@
       const n = rows.filter(
         (a) => a.included && a.merchant === r.merchant && a[k] !== r[k],
       ).length;
-      return n && r[k].trim()
-        ? btn(
-            "copy-" + k,
-            "Aplicar " + (k === "name" ? "nome" : "categoria") + " a mais " + n,
-            "inline",
-          )
-        : "";
+      if (!n || !r[k].trim()) return "";
+      const target = n === 1 ? "à outra despesa" : `às outras ${n} despesas`;
+      const field = k === "name" ? "nome" : "categoria";
+      return `<button data-do="copy-${k}" title="Aplicar ${target} deste estabelecimento" aria-label="Aplicar ${field} ${target} deste estabelecimento">
+        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M1 13l5 5 1-1m3-5 7-6M7 13l5 5L23 7"/>
+        </svg>
+      </button>`;
     }
     function row(r) {
       const src =
@@ -733,9 +756,13 @@
       const field = (k, title, input) =>
         '<div class="field" data-label="' +
         title +
-        '">' +
+        '"><div class="copy-field">' +
         input +
-        '<small class="warning" data-warn="' +
+        '<span data-copy="' +
+        k +
+        '">' +
+        copies(r, k) +
+        '</span></div><small class="warning" data-warn="' +
         k +
         '">' +
         (!r[k].trim()
@@ -743,11 +770,7 @@
           : r.warn === k
             ? "Revisar sugestão"
             : "") +
-        '</small><div data-copy="' +
-        k +
-        '">' +
-        copies(r, k) +
-        "</div></div>";
+        "</small></div>";
       return (
         src +
         field(

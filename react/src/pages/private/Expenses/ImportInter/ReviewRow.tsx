@@ -1,6 +1,7 @@
 import { memo, useContext } from "react";
 import { addMonths, format, parseISO } from "date-fns";
 import CloseIcon from "@mui/icons-material/Close";
+import DoneAllIcon from "@mui/icons-material/DoneAll";
 import RestoreIcon from "@mui/icons-material/Restore";
 import Autocomplete from "@mui/material/Autocomplete";
 import Box from "@mui/material/Box";
@@ -9,6 +10,7 @@ import IconButton from "@mui/material/IconButton";
 import InputAdornment from "@mui/material/InputAdornment";
 import Stack from "@mui/material/Stack";
 import TextField from "@mui/material/TextField";
+import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
 
 import { Colors, getColor } from "../../../../design-system";
@@ -138,17 +140,30 @@ const ReviewRow = memo(function ReviewRow({
         : undefined,
     };
   };
-  const copy = (field: Suggestion, count: number) =>
-    count > 0 &&
-    row[field].trim() && (
-      <Button
-        variant="brand-text"
-        size="small"
-        onClick={() => onEdit(row, { [field]: row[field] }, field)}
-      >
-        Aplicar {field === "category" ? "categoria" : "nome"} a mais {count}
-      </Button>
+  const copyAction = (field: Suggestion, count: number) => {
+    if (!count || !row[field].trim()) return null;
+    const target =
+      count === 1 ? "à outra despesa" : `às outras ${count} despesas`;
+    const label = field === "category" ? "categoria" : "nome";
+    return (
+      <InputAdornment position="end" sx={{ ml: 0.5 }}>
+        <Tooltip title={`Aplicar ${target} deste estabelecimento`}>
+          <IconButton
+            size="small"
+            aria-label={`Aplicar ${label} ${target} deste estabelecimento`}
+            sx={{ color: getColor(Colors.neutral300) }}
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={(event) => {
+              event.stopPropagation();
+              onEdit(row, { [field]: row[field] }, field);
+            }}
+          >
+            <DoneAllIcon sx={{ fontSize: 16 }} />
+          </IconButton>
+        </Tooltip>
+      </InputAdornment>
     );
+  };
   const selector = (field: "category" | "source") => (
     <Autocomplete
       size="small"
@@ -161,6 +176,15 @@ const ReviewRow = memo(function ReviewRow({
       renderInput={(params) => (
         <TextField
           {...params}
+          InputProps={{
+            ...params.InputProps,
+            endAdornment: (
+              <>
+                {field === "category" && copyAction(field, otherCategories)}
+                {params.InputProps.endAdornment}
+              </>
+            ),
+          }}
           name={field}
           label={field === "category" ? "Categoria" : "Fonte"}
           variant="standard"
@@ -234,15 +258,16 @@ const ReviewRow = memo(function ReviewRow({
               label="Descrição"
               variant="standard"
               inputProps={{ maxLength: 300 }}
+              InputProps={{
+                endAdornment: copyAction("description", otherNames),
+              }}
               value={row.description}
               onChange={(e) => edit({ description: e.target.value })}
               {...suggestion("description")}
             />
-            {copy("description", otherNames)}
           </Box>
           <Box>
             {selector("category")}
-            {copy("category", otherCategories)}
             {row.chooseSource && selector("source")}
           </Box>
           <Amount row={row} change={(value) => edit({ value })} />
